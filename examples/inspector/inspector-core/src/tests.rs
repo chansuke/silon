@@ -298,6 +298,13 @@ fn a_restarted_app_starts_over_however_much_it_has_recorded() {
     poll(&mut h, restarted);
     assert_eq!(shown(&h), None);
 
+    // Fewer actions, though more than before coalesced into them.
+    let mut h = showing();
+    let mut restarted = history(json!(0), 0, &go(2));
+    restarted["revision"] = json!(50);
+    poll(&mut h, restarted);
+    assert_eq!(shown(&h).map(|(seq, ..)| seq), None);
+
     // Older actions that are no longer listed are no sign of a restart.
     let mut h = showing();
     h.send(InspectorAction::Select(6));
