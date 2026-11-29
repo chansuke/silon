@@ -79,7 +79,7 @@ fn pause(h: &Harness) -> u64 {
 fn features(names: &[&str]) -> Value {
     names
         .iter()
-        .map(|name| json!({ "name": name, "schema": { "enum": ["Go", "Stop"] } }))
+        .map(|name| json!({ "name": name, "schema": { "enum": ["Go", name] } }))
         .collect()
 }
 
@@ -128,7 +128,7 @@ fn connecting_shows_the_first_feature_and_keeps_polling() {
     let (mut h, id) = asking();
     assert_eq!(h.state.link, Link::Online);
     assert_eq!(h.state.feature.as_deref(), Some("one"));
-    assert_eq!(h.state.examples(), [json!("Go"), json!("Stop")]);
+    assert_eq!(h.state.examples(), [json!("Go"), json!("one")]);
 
     answer(&mut h, id, history(json!(0), 0, &[]));
     let id = pause(&h);
@@ -280,6 +280,14 @@ fn a_restarted_app_starts_over_however_much_it_has_recorded() {
         assert_eq!(h.state.selection, Selection::Live);
         assert_eq!(shown(&h), None, "it is from before the restart");
     }
+
+    // Older actions that are no longer listed are no sign of a restart.
+    let mut h = showing();
+    h.send(InspectorAction::Select(6));
+    let listed = [json!({ "Add": 2 }), json!({ "Add": 3 })];
+    poll(&mut h, history(json!(40), 5, &listed));
+    assert_eq!(h.state.selection, Selection::At(6));
+    assert_eq!(shown(&h), Some((6, Some(json!(50)), Some(json!(60)))));
 
     // Only the newest action can change, when others coalesce into it.
     let actions = [json!("Go"), json!({ "Add": 2 }), json!({ "Add": 9 })];

@@ -507,7 +507,7 @@ impl InspectorState {
         // through.
         let at = visible.partition_point(|seq| *seq < current.seq);
         let hidden = visible.get(at) != Some(&current.seq);
-        let by = by as isize - isize::from(hidden && by > 0);
+        let by = by as isize - isize::from(hidden && by.is_positive());
         let target = at.saturating_add_signed(by).min(last);
         self.select(Selection::At(visible[target]))
     }

@@ -11,8 +11,9 @@ use silon_core::{Exchange, Protocol};
 
 use crate::InspectorAction;
 
-/// The largest response read, so that a wrong server cannot fill the memory.
-pub const MAX_RESPONSE: usize = 64 * 1024 * 1024;
+/// The largest response read (64 MiB), so that a wrong server cannot fill
+/// the memory.
+pub const MAX_RESPONSE: usize = 67_108_864;
 
 const MAX_HEADERS: usize = 64;
 
