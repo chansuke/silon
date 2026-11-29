@@ -41,6 +41,9 @@ pub struct Screen {
     /// Whether the view shows history instead of the latest output.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scrolled_back: bool,
+    /// Whether the program asked for mouse moves without a button.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hover: bool,
 }
 
 impl Screen {
@@ -61,6 +64,41 @@ impl Screen {
 pub struct Point {
     pub row: u16,
     pub col: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum MouseKind {
+    Press(MouseButton),
+    Release(MouseButton),
+    /// Moved, with this button held.
+    Move(Option<MouseButton>),
+    /// Lines the wheel scrolled, up when negative.
+    Wheel(i32),
+}
+
+/// One thing the mouse did, as plain data. The session sends it to a
+/// program that tracks the mouse, or else selects text and scrolls. With
+/// Shift held it never goes to the program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Mouse {
+    pub kind: MouseKind,
+    /// The character under the pointer.
+    pub cell: Point,
+    /// The nearest place between characters, where a selection would end.
+    pub edge: Point,
+    #[serde(default)]
+    pub shift: bool,
+    #[serde(default)]
+    pub alt: bool,
+    #[serde(default)]
+    pub ctrl: bool,
 }
 
 /// Columns and rows of the terminal grid.
@@ -202,12 +240,8 @@ pub enum TermAction {
     Text(String),
     /// Text pasted into the active session.
     Paste(String),
-    /// Scrolls the active session by this many lines, up when negative.
-    Scroll(i32),
-    /// The mouse went down here in the active session, starting a selection.
-    SelectFrom(Point),
-    /// The mouse moved here while held, ending the selection here.
-    SelectTo(Point),
+    /// What the mouse did over the active session.
+    Mouse(Mouse),
     /// Copies the active session's selection to the clipboard.
     Copy,
     /// A session was asked to copy, and this text was selected.
@@ -246,10 +280,7 @@ pub enum Input {
     /// Lines to scroll, up when negative: through history, or as arrow
     /// keys when a full-screen program is running.
     Scroll(i32),
-    /// Starts a selection here on the visible screen.
-    SelectFrom(Point),
-    /// Moves the end of the selection here.
-    SelectTo(Point),
+    Mouse(Mouse),
     /// Asks for the selected text, which comes back as `Copied`.
     Copy,
 }
@@ -325,11 +356,6 @@ impl Feature for Terminal {
                     None => state.type_into_active(Input::Key(key)),
                 };
             }
-            TermAction::Scroll(lines) => {
-                if lines != 0 {
-                    return state.type_into_active(Input::Scroll(lines));
-                }
-            }
             TermAction::Text(text) => {
                 if !text.is_empty() {
                     return state.type_into_active(Input::Text(text));
@@ -340,8 +366,7 @@ impl Feature for Terminal {
                     return state.type_into_active(Input::Paste(text));
                 }
             }
-            TermAction::SelectFrom(at) => return state.type_into_active(Input::SelectFrom(at)),
-            TermAction::SelectTo(at) => return state.type_into_active(Input::SelectTo(at)),
+            TermAction::Mouse(mouse) => return state.type_into_active(Input::Mouse(mouse)),
             TermAction::Copy => return state.type_into_active(Input::Copy),
             TermAction::Copied(text) => return Command::perform(TermEffect::Copy(text)),
             TermAction::Painted { id, screen } => {

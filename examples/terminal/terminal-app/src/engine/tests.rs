@@ -1,3 +1,5 @@
+use terminal_core::{MouseButton, MouseKind};
+
 use super::*;
 
 fn engine(cols: u16, rows: u16) -> Engine {
@@ -386,4 +388,126 @@ fn a_selection_belongs_to_the_screen_it_was_made_on() {
 
     e.select_to(at(0, 2)).unwrap();
     assert_eq!(e.screen().unwrap().selection, None);
+}
+
+fn mouse(kind: MouseKind, row: u16, col: u16) -> Mouse {
+    Mouse {
+        kind,
+        cell: at(row, col),
+        edge: at(row, col),
+        shift: false,
+        alt: false,
+        ctrl: false,
+    }
+}
+
+const LEFT: MouseButton = MouseButton::Left;
+
+/// Feeds each event to the engine and returns all it sends the program.
+fn sent(e: &mut Engine, events: &[Mouse]) -> String {
+    let bytes = events.iter().flat_map(|event| e.mouse(event).unwrap());
+    String::from_utf8(bytes.collect()).unwrap()
+}
+
+#[test]
+fn the_mouse_selects_and_scrolls_when_the_program_does_not_track_it() {
+    let mut e = engine(10, 3);
+    lines_of(&mut e, 10);
+    let events = [
+        mouse(MouseKind::Wheel(-2), 0, 0),
+        mouse(MouseKind::Press(LEFT), 0, 0),
+        mouse(MouseKind::Move(Some(LEFT)), 0, 4),
+        mouse(MouseKind::Release(LEFT), 0, 4),
+        mouse(MouseKind::Press(MouseButton::Right), 1, 1),
+        mouse(MouseKind::Move(Some(MouseButton::Right)), 1, 2),
+        mouse(MouseKind::Move(None), 2, 2),
+    ];
+
+    assert_eq!(sent(&mut e, &events), "");
+    let screen = e.screen().unwrap();
+    assert!(screen.scrolled_back);
+    assert_eq!(screen.selection, Some((at(0, 0), at(0, 4))));
+}
+
+#[test]
+fn a_program_that_tracks_the_mouse_gets_its_buttons_drags_and_wheel() {
+    let mut e = engine(20, 5);
+    e.feed("日本x\x1b[?1002h\x1b[?1006h".as_bytes());
+    let events = [
+        // The third character starts at the fifth cell.
+        mouse(MouseKind::Press(LEFT), 0, 2),
+        mouse(MouseKind::Move(Some(LEFT)), 1, 3),
+        mouse(MouseKind::Release(LEFT), 1, 3),
+        mouse(MouseKind::Move(None), 2, 2),
+        Mouse {
+            ctrl: true,
+            alt: true,
+            ..mouse(MouseKind::Press(MouseButton::Right), 4, 19)
+        },
+        mouse(MouseKind::Release(MouseButton::Right), 4, 19),
+        mouse(MouseKind::Press(MouseButton::Middle), 0, 0),
+        mouse(MouseKind::Release(MouseButton::Middle), 0, 0),
+        mouse(MouseKind::Wheel(-2), 2, 1),
+        mouse(MouseKind::Wheel(1), 2, 1),
+    ];
+
+    assert_eq!(
+        sent(&mut e, &events).replace('\x1b', ""),
+        "[<0;5;1M[<32;4;2M[<0;4;2m[<26;20;5M[<2;20;5m[<1;1;1M[<1;1;1m\
+         [<64;2;3M[<64;2;3M[<65;2;3M"
+    );
+    assert_eq!(e.screen().unwrap().selection, None);
+}
+
+#[test]
+fn moves_without_a_button_go_only_to_programs_that_ask_for_them() {
+    let mut e = engine(10, 2);
+    e.feed(b"\x1b[?1002h\x1b[?1006h");
+    assert!(!e.screen().unwrap().hover);
+
+    e.feed(b"\x1b[?1003h");
+    assert!(e.screen().unwrap().hover);
+    let moved = [mouse(MouseKind::Move(None), 1, 2)];
+    assert_eq!(sent(&mut e, &moved), "\x1b[<35;3;2M");
+}
+
+#[test]
+fn shift_selects_even_when_the_program_tracks_the_mouse() {
+    let mut e = engine(10, 2);
+    e.feed(b"text\x1b[?1003h\x1b[?1006h");
+    let shifted = |kind, col| Mouse {
+        shift: true,
+        ..mouse(kind, 0, col)
+    };
+    let events = [
+        shifted(MouseKind::Press(LEFT), 0),
+        // Letting go of Shift does not hand the drag to the program.
+        mouse(MouseKind::Move(Some(LEFT)), 0, 3),
+        mouse(MouseKind::Release(LEFT), 0, 3),
+        shifted(MouseKind::Move(None), 1),
+    ];
+    assert_eq!(sent(&mut e, &events), "");
+    assert_eq!(e.screen().unwrap().selection, Some((at(0, 0), at(0, 3))));
+
+    // A press the program gets drops the selection, and its release
+    // reaches the program even with Shift held by then.
+    let events = [
+        mouse(MouseKind::Press(LEFT), 0, 1),
+        shifted(MouseKind::Release(LEFT), 1),
+    ];
+    assert_eq!(
+        sent(&mut e, &events).replace('\x1b', ""),
+        "[<0;2;1M[<4;2;1m"
+    );
+    assert_eq!(e.screen().unwrap().selection, None);
+}
+
+#[test]
+fn mouse_places_follow_a_resize() {
+    let mut e = engine(4, 2);
+    e.feed(b"\x1b[?1000h\x1b[?1006h");
+    e.resize(Size { cols: 30, rows: 9 }).unwrap();
+
+    let press = [mouse(MouseKind::Press(LEFT), 8, 29)];
+    assert_eq!(sent(&mut e, &press), "\x1b[<0;30;9M");
 }

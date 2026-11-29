@@ -8,10 +8,12 @@ use ghostty_vt::render::{CellIterator, RenderState, RowIterator};
 use ghostty_vt::screen::{CellWide, Screen as ScreenKind};
 use ghostty_vt::style::{RgbColor, Underline};
 use ghostty_vt::terminal::{Event, Mode, Options, ScrollViewport, Terminal};
-use terminal_core::{Key, Point, Rgb, Screen, Size, Span};
+use terminal_core::{Key, Mouse, MouseButton, MouseKind, Point, Rgb, Screen, Size, Span};
 
+use mouse::MouseReports;
 use selection::Selection;
 
+mod mouse;
 mod selection;
 
 pub use ghostty_vt::Error;
@@ -34,6 +36,7 @@ pub struct Engine {
     cells: CellIterator,
     keys: Encoder,
     event: key::Event,
+    mouse: MouseReports,
     selection: Option<Selection>,
 }
 
@@ -54,6 +57,7 @@ impl Engine {
             cells: CellIterator::new()?,
             keys: Encoder::new()?,
             event: key::Event::new()?,
+            mouse: MouseReports::new()?,
             selection: None,
         })
     }
@@ -170,14 +174,32 @@ impl Engine {
         }
     }
 
+    /// Takes what the mouse did. A program that tracks the mouse gets the
+    /// bytes returned; otherwise it selects text and scrolls.
+    pub fn mouse(&mut self, mouse: &Mouse) -> Result<Vec<u8>, Error> {
+        if let Some(bytes) = self.mouse.encode(&self.terminal, mouse)? {
+            if matches!(mouse.kind, MouseKind::Press(_)) {
+                self.selection = None;
+            }
+            return Ok(bytes);
+        }
+        match mouse.kind {
+            MouseKind::Press(MouseButton::Left) => self.select_from(mouse.edge)?,
+            MouseKind::Move(Some(MouseButton::Left)) => self.select_to(mouse.edge)?,
+            MouseKind::Wheel(lines) => return self.scroll(lines),
+            _ => {}
+        }
+        Ok(Vec::new())
+    }
+
     /// Starts a selection at `at` on the visible screen.
-    pub fn select_from(&mut self, at: Point) -> Result<(), Error> {
+    fn select_from(&mut self, at: Point) -> Result<(), Error> {
         self.selection = Some(Selection::start(&self.terminal, at)?);
         Ok(())
     }
 
     /// Moves the end of the selection to `at` on the visible screen.
-    pub fn select_to(&mut self, at: Point) -> Result<(), Error> {
+    fn select_to(&mut self, at: Point) -> Result<(), Error> {
         match &mut self.selection {
             Some(selection) => selection.extend(&self.terminal, at),
             None => Ok(()),
@@ -297,6 +319,7 @@ impl Engine {
             cursor,
             selection: from.map(point).zip(to.map(point)),
             scrolled_back: !self.terminal.is_viewport_active()?,
+            hover: self.terminal.mode(Mode::ANY_MOUSE)?,
         })
     }
 }

@@ -1,10 +1,13 @@
 use gpui::{App, ElementId, IntoElement, ParentElement, Window};
 use silon_gpui::{Dispatcher, FeatureView};
 use silon_ui::{
-    Align, Badge, Button, ButtonVariant, GridPoint, GridPointer, GridSize, KeyCapture, KeyPress,
-    Panel, Rgb, Row, Space, Span, Stack, Text, TextGrid, TextSize, Tone,
+    Align, Badge, Button, ButtonVariant, GridButton, GridMouse, GridMouseKind, GridPoint, GridSize,
+    KeyCapture, KeyPress, Panel, Rgb, Row, Space, Span, Stack, Text, TextGrid, TextSize, Tone,
 };
-use terminal_core::{Key, Point, Screen, Session, Size, TermAction, TermState, Terminal};
+use terminal_core::{
+    Key, Mouse, MouseButton, MouseKind, Point, Screen, Session, Size, TermAction, TermState,
+    Terminal,
+};
 
 pub struct TermView;
 
@@ -127,11 +130,28 @@ fn screen_point(GridPoint { row, col }: GridPoint) -> Point {
     }
 }
 
-fn pointer(pointer: GridPointer) -> TermAction {
-    match pointer {
-        GridPointer::Press(at) => TermAction::SelectFrom(screen_point(at)),
-        GridPointer::Drag(at) => TermAction::SelectTo(screen_point(at)),
+fn button(button: GridButton) -> MouseButton {
+    match button {
+        GridButton::Left => MouseButton::Left,
+        GridButton::Middle => MouseButton::Middle,
+        GridButton::Right => MouseButton::Right,
     }
+}
+
+fn mouse(mouse: GridMouse) -> TermAction {
+    TermAction::Mouse(Mouse {
+        kind: match mouse.kind {
+            GridMouseKind::Press(pressed) => MouseKind::Press(button(pressed)),
+            GridMouseKind::Release(released) => MouseKind::Release(button(released)),
+            GridMouseKind::Move(held) => MouseKind::Move(held.map(button)),
+            GridMouseKind::Wheel(lines) => MouseKind::Wheel(lines),
+        },
+        cell: screen_point(mouse.cell),
+        edge: screen_point(mouse.edge),
+        shift: mouse.shift,
+        alt: mouse.alt,
+        ctrl: mouse.ctrl,
+    })
 }
 
 fn screen(state: &TermState, dispatcher: &Dispatcher<TermAction>) -> KeyCapture {
@@ -145,8 +165,11 @@ fn screen(state: &TermState, dispatcher: &Dispatcher<TermAction>) -> KeyCapture 
         (state.size.cols, state.size.rows),
         dispatcher.map(|(cols, rows): GridSize| TermAction::Resized(Size { cols, rows })),
     )
-    .on_scroll("screen-scroll", dispatcher.map(TermAction::Scroll))
-    .on_pointer(dispatcher.map(pointer));
+    .on_mouse(
+        "screen-mouse",
+        state.active_session().is_some_and(|s| s.screen.hover),
+        dispatcher.map(mouse),
+    );
     if let Some((row, col)) = state.active_session().and_then(|s| s.screen.cursor) {
         grid = grid.cursor(usize::from(row), usize::from(col));
     }

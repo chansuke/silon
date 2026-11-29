@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use silon_core::Mailboxes;
-use terminal_core::{Key, Point, Size};
+use terminal_core::{Key, Mouse, MouseButton, MouseKind, Point, Size};
 
 use super::*;
 
@@ -94,8 +94,21 @@ fn the_selected_text_comes_back_when_asked_for() {
     let at = |col| Point { row: 0, col };
     // Nothing is selected yet, so this copy is not answered.
     boxes.post(&key, Input::Copy).unwrap();
-    boxes.post(&key, Input::SelectFrom(at(1))).unwrap();
-    boxes.post(&key, Input::SelectTo(at(4))).unwrap();
+    let mouse = |kind, col| {
+        Input::Mouse(Mouse {
+            kind,
+            cell: at(col),
+            edge: at(col),
+            shift: false,
+            alt: false,
+            ctrl: false,
+        })
+    };
+    let left = MouseButton::Left;
+    boxes.post(&key, mouse(MouseKind::Press(left), 1)).unwrap();
+    boxes
+        .post(&key, mouse(MouseKind::Move(Some(left)), 4))
+        .unwrap();
     collect_until(
         &mut stream,
         |a| matches!(a, TermAction::Painted { screen, .. } if screen.selection == Some((at(1), at(4)))),
@@ -104,6 +117,34 @@ fn the_selected_text_comes_back_when_asked_for() {
 
     let seen = collect_until(&mut stream, |a| matches!(a, TermAction::Copied(_)));
     assert_eq!(seen.last(), Some(&TermAction::Copied("ell".into())));
+}
+
+#[test]
+fn a_program_that_tracks_the_mouse_reads_its_events() {
+    let script = "stty raw -echo; printf '\\033[?1000h\\033[?1006hready'; \
+                  head -c 9 | tr '\\033' E; sleep 5";
+    let key = sh(6, script);
+    let boxes = Mailboxes::new();
+    let mut stream = start(key.clone(), boxes.open(key.clone()), None);
+    boxes.post(&key, Input::Resize(Size::default())).unwrap();
+    collect_until(&mut stream, |a| shows(a, "ready"));
+
+    let at = Point { row: 1, col: 2 };
+    boxes
+        .post(
+            &key,
+            Input::Mouse(Mouse {
+                kind: MouseKind::Press(MouseButton::Left),
+                cell: at,
+                edge: at,
+                shift: false,
+                alt: false,
+                ctrl: false,
+            }),
+        )
+        .unwrap();
+
+    collect_until(&mut stream, |a| shows(a, "E[<0;3;2M"));
 }
 
 #[test]

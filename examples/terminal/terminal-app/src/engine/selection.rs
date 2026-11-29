@@ -47,12 +47,13 @@ fn viewport(x: u16, y: u16) -> GridPoint {
     GridPoint::Viewport(PointCoordinate { x, y: y.into() })
 }
 
-/// The cell column where character `at.col` of row `at.row` starts, or
-/// `cols` past the last one. A wide character takes two cells.
-fn cell_column(terminal: &Terminal, at: Point, cols: u16) -> Result<u16, Error> {
+/// The cell column where character `at.col` of row `at.row`, or of the
+/// last row, starts, or `cols` past the last one. A wide character takes two cells.
+pub fn cell_column(terminal: &Terminal, at: Point, cols: u16) -> Result<u16, Error> {
+    let row = at.row.min(terminal.rows()? - 1);
     let mut chars = 0;
     for x in 0..cols {
-        let cell = terminal.grid_ref(viewport(x, at.row))?.cell()?;
+        let cell = terminal.grid_ref(viewport(x, row))?.cell()?;
         if matches!(cell.wide()?, CellWide::SpacerTail | CellWide::SpacerHead) {
             continue;
         }
