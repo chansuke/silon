@@ -8,7 +8,7 @@ mod registry;
 pub mod server;
 
 pub use registry::IntrospectionRegistry;
-pub use server::{DEFAULT_ADDR, router, spawn_server};
+pub use server::{ADDR_VAR, DEFAULT_ADDR, router, serve, spawn_server};
 
 use std::sync::Arc;
 

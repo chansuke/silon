@@ -35,6 +35,40 @@ pub fn router(registry: IntrospectionRegistry) -> Router {
         .with_state(registry)
 }
 
+/// Names another address to serve on than [`DEFAULT_ADDR`], to run several
+/// apps at once.
+pub const ADDR_VAR: &str = "SILON_INTROSPECT_ADDR";
+
+/// Serves `registry` on the address in [`ADDR_VAR`], or else on
+/// [`DEFAULT_ADDR`], and reports how that went on stderr. An app that cannot
+/// be inspected still runs.
+pub fn serve(registry: IntrospectionRegistry) {
+    let value = std::env::var(ADDR_VAR).ok();
+    let served = parse_addr(value.as_deref()).and_then(|addr| {
+        spawn_server(registry, addr).map_err(|err| format!("cannot serve on {addr}: {err}"))?;
+        Ok(addr)
+    });
+    match served {
+        Ok(addr) => eprintln!("introspection server listening on http://{addr}"),
+        Err(err) => eprintln!("introspection server failed to start: {err}"),
+    }
+}
+
+/// Only loopback addresses: whoever reaches the server controls the app.
+fn parse_addr(value: Option<&str>) -> Result<SocketAddr, String> {
+    let Some(value) = value else {
+        return Ok(DEFAULT_ADDR);
+    };
+    let addr: SocketAddr = value
+        .parse()
+        .map_err(|err| format!("{ADDR_VAR} is `{value}`: {err}"))?;
+    if addr.ip().is_loopback() {
+        Ok(addr)
+    } else {
+        Err(format!("{ADDR_VAR} is `{value}`: not a loopback address"))
+    }
+}
+
 /// Binds `addr` now, so that errors such as a taken port surface to the
 /// caller, then serves on a dedicated thread with its own Tokio runtime.
 pub fn spawn_server(
@@ -192,6 +226,19 @@ mod tests {
             .header("content-type", "application/json")
             .body(Body::from(body.to_owned()))
             .unwrap()
+    }
+
+    #[test]
+    fn only_loopback_addresses_are_served() {
+        let local = |text: &str| Ok(text.parse().unwrap());
+        assert_eq!(parse_addr(None), Ok(DEFAULT_ADDR));
+        assert_eq!(parse_addr(Some("127.0.0.1:3738")), local("127.0.0.1:3738"));
+        assert_eq!(parse_addr(Some("[::1]:80")), local("[::1]:80"));
+
+        let error = |value| parse_addr(Some(value)).unwrap_err();
+        assert!(error("0.0.0.0:3737").ends_with("not a loopback address"));
+        assert!(error("192.168.0.2:3737").ends_with("not a loopback address"));
+        assert!(error("3737").starts_with("SILON_INTROSPECT_ADDR is `3737`: "));
     }
 
     #[tokio::test]
