@@ -150,8 +150,8 @@ fn screen(state: &TermState, dispatcher: &Dispatcher<TermAction>) -> KeyCapture 
     if let Some((row, col)) = state.active_session().and_then(|s| s.screen.cursor) {
         grid = grid.cursor(usize::from(row), usize::from(col));
     }
-    if let Some(selection) = state.active_session().and_then(|s| s.selection) {
-        grid = grid.selection(grid_point(selection.anchor), grid_point(selection.head));
+    if let Some((from, to)) = state.active_session().and_then(|s| s.screen.selection) {
+        grid = grid.selection(grid_point(from), grid_point(to));
     }
     let capture = KeyCapture::new("screen")
         .grow()

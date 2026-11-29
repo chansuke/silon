@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use silon_core::Mailboxes;
-use terminal_core::{Key, Size};
+use terminal_core::{Key, Point, Size};
 
 use super::*;
 
@@ -81,6 +81,29 @@ fn keys_and_pastes_typed_before_the_size_are_kept() {
     boxes.post(&key, Input::Key(enter)).unwrap();
 
     collect_until(&mut stream, |a| shows(a, "got:one:two"));
+}
+
+#[test]
+fn the_selected_text_comes_back_when_asked_for() {
+    let key = sh(4, "echo hello; sleep 5");
+    let boxes = Mailboxes::new();
+    let mut stream = start(key.clone(), boxes.open(key.clone()), None);
+    boxes.post(&key, Input::Resize(Size::default())).unwrap();
+    collect_until(&mut stream, |a| shows(a, "hello"));
+
+    let at = |col| Point { row: 0, col };
+    // Nothing is selected yet, so this copy is not answered.
+    boxes.post(&key, Input::Copy).unwrap();
+    boxes.post(&key, Input::SelectFrom(at(1))).unwrap();
+    boxes.post(&key, Input::SelectTo(at(4))).unwrap();
+    collect_until(
+        &mut stream,
+        |a| matches!(a, TermAction::Painted { screen, .. } if screen.selection == Some((at(1), at(4)))),
+    );
+    boxes.post(&key, Input::Copy).unwrap();
+
+    let seen = collect_until(&mut stream, |a| matches!(a, TermAction::Copied(_)));
+    assert_eq!(seen.last(), Some(&TermAction::Copied("ell".into())));
 }
 
 #[test]

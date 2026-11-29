@@ -33,6 +33,11 @@ pub struct Screen {
     pub lines: Vec<Vec<Span>>,
     /// Row and column of the cursor, when it is shown.
     pub cursor: Option<(u16, u16)>,
+    /// The ends of the visible part of the selection, in reading order.
+    /// The session keeps the selection itself, which stays on its text
+    /// when the screen scrolls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<(Point, Point)>,
     /// Whether the view shows history instead of the latest output.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scrolled_back: bool,
@@ -46,34 +51,6 @@ impl Screen {
             .map(|spans| spans.iter().map(|s| s.text.as_str()).collect())
             .collect()
     }
-
-    /// The text between `from` and `to`, one line per row with trailing
-    /// blanks dropped, as a terminal copies it.
-    pub fn text_between(&self, from: Point, to: Point) -> String {
-        let lines = self.text();
-        let last = usize::from(to.row).min(lines.len().saturating_sub(1));
-        let rows = lines
-            .iter()
-            .enumerate()
-            .take(last + 1)
-            .skip(usize::from(from.row));
-        rows.map(|(row, line)| {
-            let start = if row == usize::from(from.row) {
-                usize::from(from.col)
-            } else {
-                0
-            };
-            let end = if row == usize::from(to.row) {
-                usize::from(to.col)
-            } else {
-                usize::MAX
-            };
-            let text: String = line.chars().take(end).skip(start).collect();
-            text.trim_end().to_owned()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-    }
 }
 
 /// A place between characters on the screen: before the character at
@@ -84,21 +61,6 @@ impl Screen {
 pub struct Point {
     pub row: u16,
     pub col: u16,
-}
-
-/// Text marked with the mouse, from where the button went down to where
-/// it is now. Rows count on the screen as it shows now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Selection {
-    pub anchor: Point,
-    pub head: Point,
-}
-
-impl Selection {
-    /// The two ends in reading order.
-    pub fn ordered(self) -> (Point, Point) {
-        (self.anchor.min(self.head), self.anchor.max(self.head))
-    }
 }
 
 /// Columns and rows of the terminal grid.
@@ -144,8 +106,6 @@ pub struct Session {
     pub screen: Screen,
     /// Bells rung since the session was last active.
     pub bells: u32,
-    #[serde(default)]
-    pub selection: Option<Selection>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,35 +155,11 @@ impl TermState {
         })
     }
 
-    /// Sends `input` to the active session, dropping its selection: the
-    /// screen it was made on is about to change.
-    fn type_into_active(&mut self, input: Input) -> TermCommand {
+    fn type_into_active(&self, input: Input) -> TermCommand {
         match self.active {
-            Some(id) => {
-                self.select(None);
-                self.type_into(id, input)
-            }
+            Some(id) => self.type_into(id, input),
             None => Command::none(),
         }
-    }
-
-    fn active_mut(&mut self) -> Option<&mut Session> {
-        let id = self.active?;
-        self.session_mut(id)
-    }
-
-    fn select(&mut self, selection: Option<Selection>) {
-        if let Some(session) = self.active_mut() {
-            session.selection = selection;
-        }
-    }
-
-    /// The text the active session has selected, if any.
-    fn selected_text(&self) -> Option<String> {
-        let session = self.active_session()?;
-        let (from, to) = session.selection?.ordered();
-        let text = session.screen.text_between(from, to);
-        (!text.is_empty()).then_some(text)
     }
 
     fn activate(&mut self, id: u32) {
@@ -274,6 +210,8 @@ pub enum TermAction {
     SelectTo(Point),
     /// Copies the active session's selection to the clipboard.
     Copy,
+    /// A session was asked to copy, and this text was selected.
+    Copied(String),
     /// Session `id` shows `screen`.
     Painted {
         id: u32,
@@ -308,6 +246,12 @@ pub enum Input {
     /// Lines to scroll, up when negative: through history, or as arrow
     /// keys when a full-screen program is running.
     Scroll(i32),
+    /// Starts a selection here on the visible screen.
+    SelectFrom(Point),
+    /// Moves the end of the selection here.
+    SelectTo(Point),
+    /// Asks for the selected text, which comes back as `Copied`.
+    Copy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,7 +293,6 @@ impl Feature for Terminal {
                     cwd: None,
                     screen: Screen::default(),
                     bells: 0,
-                    selection: None,
                 });
                 state.activate(id);
                 // The store opens the session's stream before it runs this,
@@ -361,9 +304,6 @@ impl Feature for Terminal {
             TermAction::Resized(size) => {
                 if size != state.size && size.cols > 0 && size.rows > 0 {
                     state.size = size;
-                    for session in &mut state.sessions {
-                        session.selection = None;
-                    }
                     let ids: Vec<u32> = state.sessions.iter().map(|s| s.id).collect();
                     return Command::batch(
                         ids.into_iter()
@@ -400,20 +340,10 @@ impl Feature for Terminal {
                     return state.type_into_active(Input::Paste(text));
                 }
             }
-            TermAction::SelectFrom(at) => state.select(Some(Selection {
-                anchor: at,
-                head: at,
-            })),
-            TermAction::SelectTo(at) => {
-                if let Some(selection) = state.active_mut().and_then(|s| s.selection.as_mut()) {
-                    selection.head = at;
-                }
-            }
-            TermAction::Copy => {
-                if let Some(text) = state.selected_text() {
-                    return Command::perform(TermEffect::Copy(text));
-                }
-            }
+            TermAction::SelectFrom(at) => return state.type_into_active(Input::SelectFrom(at)),
+            TermAction::SelectTo(at) => return state.type_into_active(Input::SelectTo(at)),
+            TermAction::Copy => return state.type_into_active(Input::Copy),
+            TermAction::Copied(text) => return Command::perform(TermEffect::Copy(text)),
             TermAction::Painted { id, screen } => {
                 if let Some(session) = state.session_mut(id) {
                     session.screen = screen;

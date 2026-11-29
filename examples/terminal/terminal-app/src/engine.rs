@@ -8,7 +8,11 @@ use ghostty_vt::render::{CellIterator, RenderState, RowIterator};
 use ghostty_vt::screen::{CellWide, Screen as ScreenKind};
 use ghostty_vt::style::{RgbColor, Underline};
 use ghostty_vt::terminal::{Event, Mode, Options, ScrollViewport, Terminal};
-use terminal_core::{Key, Rgb, Screen, Size, Span};
+use terminal_core::{Key, Point, Rgb, Screen, Size, Span};
+
+use selection::Selection;
+
+mod selection;
 
 pub use ghostty_vt::Error;
 
@@ -30,6 +34,7 @@ pub struct Engine {
     cells: CellIterator,
     keys: Encoder,
     event: key::Event,
+    selection: Option<Selection>,
 }
 
 fn content_color(color: RgbColor) -> Rgb {
@@ -49,6 +54,7 @@ impl Engine {
             cells: CellIterator::new()?,
             keys: Encoder::new()?,
             event: key::Event::new()?,
+            selection: None,
         })
     }
 
@@ -90,10 +96,16 @@ impl Engine {
         Ok(Vec::new())
     }
 
-    /// The bytes for `key`, in the encoding the program asked for. Typing
-    /// brings the view back to the latest output.
-    pub fn key(&mut self, key: &Key) -> Result<Vec<u8>, Error> {
+    /// Brings the view back to the latest output and drops the selection,
+    /// as typing does.
+    fn typed(&mut self) {
         self.terminal.scroll_viewport(ScrollViewport::Bottom);
+        self.selection = None;
+    }
+
+    /// The bytes for `key`, in the encoding the program asked for.
+    pub fn key(&mut self, key: &Key) -> Result<Vec<u8>, Error> {
+        self.typed();
         let Some(code) = code(&key.key) else {
             // Keys libghostty does not name still type their text.
             return Ok(match (&key.text, key.ctrl || key.alt) {
@@ -133,17 +145,16 @@ impl Engine {
         Ok(bytes)
     }
 
-    /// The bytes for typed `text`: the text itself. Typing brings the view
-    /// back to the latest output.
+    /// The bytes for typed `text`: the text itself.
     pub fn text(&mut self, text: &str) -> Vec<u8> {
-        self.terminal.scroll_viewport(ScrollViewport::Bottom);
+        self.typed();
         text.as_bytes().to_vec()
     }
 
     /// The bytes for pasting `text`: bracketed when the program asked for
     /// it, with control bytes made harmless.
     pub fn paste(&mut self, text: &str) -> Result<Vec<u8>, Error> {
-        self.terminal.scroll_viewport(ScrollViewport::Bottom);
+        self.typed();
         let bracketed = self.terminal.mode(Mode::BRACKETED_PASTE)?;
         let mut data = text.as_bytes().to_vec();
         let mut buf = vec![0; data.len() + 16];
@@ -159,8 +170,34 @@ impl Engine {
         }
     }
 
+    /// Starts a selection at `at` on the visible screen.
+    pub fn select_from(&mut self, at: Point) -> Result<(), Error> {
+        self.selection = Some(Selection::start(&self.terminal, at)?);
+        Ok(())
+    }
+
+    /// Moves the end of the selection to `at` on the visible screen.
+    pub fn select_to(&mut self, at: Point) -> Result<(), Error> {
+        match &mut self.selection {
+            Some(selection) => selection.extend(&self.terminal, at),
+            None => Ok(()),
+        }
+    }
+
+    /// The selected text, including what has scrolled out of view.
+    pub fn selected_text(&self) -> Result<Option<String>, Error> {
+        match &self.selection {
+            Some(selection) => selection.text(&self.terminal),
+            None => Ok(None),
+        }
+    }
+
     /// The visible screen, as styled spans.
     pub fn screen(&mut self) -> Result<Screen, Error> {
+        let selected = match &self.selection {
+            Some(selection) => selection.visible(&self.terminal)?,
+            None => None,
+        };
         let snapshot = self.render.update(&self.terminal)?;
         let colors = snapshot.colors()?;
         let cursor = snapshot.cursor()?;
@@ -169,7 +206,20 @@ impl Engine {
             .filter(|_| cursor.visible)
             .map(|c| (c.y, c.x));
         let mut lines = Vec::new();
-        let mut cursor_col = None;
+        // Cells to find the character columns of, and those columns.
+        let wanted = [
+            cursor_at,
+            selected.map(|(from, _)| from),
+            selected.map(|(_, to)| to),
+        ];
+        let mut found = [None; 3];
+        let mut find = |cell: (u16, u16), chars: u16| {
+            for (wanted, found) in wanted.iter().zip(&mut found) {
+                if *wanted == Some(cell) {
+                    *found = Some((cell.0, chars));
+                }
+            }
+        };
         let mut rows = self.rows.update(&snapshot)?;
         let mut y = 0u16;
         while let Some(row) = rows.next() {
@@ -181,9 +231,7 @@ impl Engine {
             let mut x = 0u16;
             let mut content_end = (0usize, 0usize);
             while let Some(cell) = cells.next() {
-                if cursor_at == Some((y, x)) {
-                    cursor_col = Some((y, chars));
-                }
+                find((y, x), chars);
                 x += 1;
                 if matches!(
                     cell.raw_cell()?.wide()?,
@@ -232,9 +280,7 @@ impl Engine {
                     content_end = (spans.len(), spans[last].text.chars().count());
                 }
             }
-            if cursor_at == Some((y, x)) {
-                cursor_col = Some((y, chars));
-            }
+            find((y, x), chars);
             // Drop the blank, unstyled cells after the last content.
             let (keep, chars_in_last) = content_end;
             spans.truncate(keep);
@@ -244,9 +290,12 @@ impl Engine {
             lines.push(spans);
             y += 1;
         }
+        let [cursor, from, to] = found;
+        let point = |(row, col)| Point { row, col };
         Ok(Screen {
             lines,
-            cursor: cursor_col,
+            cursor,
+            selection: from.map(point).zip(to.map(point)),
             scrolled_back: !self.terminal.is_viewport_active()?,
         })
     }
