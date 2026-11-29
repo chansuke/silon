@@ -47,6 +47,22 @@ impl<A: 'static> Dispatcher<A> {
         }
     }
 
+    /// Like [`map`](Self::map), but drops the child actions for which `f`
+    /// returns `None`, such as keys that mean nothing to a view.
+    pub fn filter_map<B: 'static>(
+        &self,
+        f: impl Fn(B) -> Option<A> + Send + Sync + 'static,
+    ) -> Dispatcher<B> {
+        let parent = self.clone();
+        Dispatcher {
+            send: Arc::new(move |action, cx| {
+                if let Some(action) = f(action) {
+                    parent.dispatch(action, cx);
+                }
+            }),
+        }
+    }
+
     /// Returns an event listener that dispatches a copy of `action`, for use
     /// with GPUI callbacks such as `on_click`.
     pub fn on<E>(&self, action: A) -> impl Fn(&E, &mut Window, &mut App) + 'static
