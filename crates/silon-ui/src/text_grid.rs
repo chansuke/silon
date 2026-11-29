@@ -1,14 +1,18 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ElementId, FontStyle, FontWeight, Hsla, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, RenderOnce, Rgba,
-    ScrollDelta, ScrollWheelEvent, SharedString, Styled, StyledText, TextLayout, TextRun,
-    UnderlineStyle, Window, canvas, div, font, prelude::FluentBuilder, px,
+    App, Bounds, ElementId, FontStyle, FontWeight, Hsla, IntoElement, ParentElement, Pixels,
+    RenderOnce, Rgba, SharedString, Styled, StyledText, TextRun, UnderlineStyle, Window, canvas,
+    div, font, prelude::FluentBuilder, px,
 };
 use silon_gpui::Dispatcher;
 
 use crate::Theme;
+
+mod mouse;
+
+pub use mouse::{GridButton, GridMouse, GridMouseKind};
+use mouse::{MouseArea, Tracker};
 
 /// A color that comes with the content, such as a terminal's SGR colors,
 /// rather than from the theme.
@@ -50,9 +54,8 @@ pub struct TextGrid {
     lines: Vec<Vec<Span>>,
     cursor: Option<(usize, usize)>,
     fit: Option<Fit>,
-    scroll: Option<(ElementId, Dispatcher<i32>)>,
+    mouse: Option<(ElementId, bool, Dispatcher<GridMouse>)>,
     selection: Option<(GridPoint, GridPoint)>,
-    on_pointer: Option<Dispatcher<GridPointer>>,
 }
 
 /// Columns and rows of a grid.
@@ -66,15 +69,6 @@ pub struct GridPoint {
     pub col: usize,
 }
 
-/// The left mouse button over the grid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GridPointer {
-    /// Pressed here.
-    Press(GridPoint),
-    /// Moved here while held.
-    Drag(GridPoint),
-}
-
 struct Fit {
     current: GridSize,
     on_fit: Dispatcher<GridSize>,
@@ -82,21 +76,6 @@ struct Fit {
 
 /// Line height as a multiple of the font size.
 const LINE_HEIGHT: f32 = 1.3;
-
-/// The whole lines a wheel event scrolls, up when negative, and the
-/// fraction left to carry to the next one.
-fn wheel_lines(delta: ScrollDelta, line_height: Pixels, carry: f32) -> (i32, f32) {
-    // GPUI's deltas are positive when the content should move down, which
-    // is scrolling up.
-    let lines = match delta {
-        ScrollDelta::Lines(lines) => -lines.y,
-        ScrollDelta::Pixels(pixels) => -f32::from(pixels.y) / f32::from(line_height).max(1.),
-    };
-    let total = carry + lines;
-    let whole = total.trunc();
-    // Saturates; a wheel never scrolls that far.
-    (whole as i32, total - whole)
-}
 
 /// The columns and rows of `cell` that fit in `bounds`, at least one each.
 fn cells_in(bounds: Bounds<Pixels>, cell: gpui::Size<Pixels>) -> GridSize {
@@ -117,9 +96,8 @@ impl TextGrid {
             lines,
             cursor: None,
             fit: None,
-            scroll: None,
+            mouse: None,
             selection: None,
-            on_pointer: None,
         }
     }
 
@@ -129,19 +107,16 @@ impl TextGrid {
         self
     }
 
-    /// Dispatches where the left mouse button is pressed and dragged, at
-    /// the nearest place between characters. A wide character counts as
-    /// one, as it does for the cursor.
-    pub fn on_pointer(mut self, on_pointer: Dispatcher<GridPointer>) -> Self {
-        self.on_pointer = Some(on_pointer);
-        self
-    }
-
-    /// Dispatches whole lines scrolled with the wheel or touchpad, up when
-    /// negative. Fractions of a line carry over to the next event, which
-    /// `id` keys.
-    pub fn on_scroll(mut self, id: impl Into<ElementId>, on_scroll: Dispatcher<i32>) -> Self {
-        self.scroll = Some((id.into(), on_scroll));
+    /// Dispatches what the mouse does over the grid. `id` keys what it
+    /// remembers between events, such as the buttons held. Moves without a
+    /// button are many, so they are left out unless `hover` is set.
+    pub fn on_mouse(
+        mut self,
+        id: impl Into<ElementId>,
+        hover: bool,
+        on_mouse: Dispatcher<GridMouse>,
+    ) -> Self {
+        self.mouse = Some((id.into(), hover, on_mouse));
         self
     }
 
@@ -242,28 +217,6 @@ struct Palette {
     selection: Hsla,
 }
 
-/// The place between characters nearest to `position`, in a line laid
-/// out from `content`.
-fn boundary(layout: &TextLayout, content: &str, position: Point<Pixels>) -> usize {
-    let index = layout
-        .index_for_position(position)
-        .unwrap_or_else(|nearest| nearest)
-        .min(content.len());
-    let next = content[index..]
-        .chars()
-        .next()
-        .map_or(index, |ch| index + ch.len_utf8());
-    let past_middle = match (
-        layout.position_for_index(index),
-        layout.position_for_index(next),
-    ) {
-        (Some(start), Some(end)) => position.x > (start.x + end.x) / 2.,
-        _ => false,
-    };
-    let at = if past_middle { next } else { index };
-    content[..at].chars().count()
-}
-
 fn render_line(
     pieces: &[(Span, Mark)],
     family: &SharedString,
@@ -316,9 +269,9 @@ fn render_line(
 
 impl RenderOnce for TextGrid {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let scroll = self.scroll.map(|(id, on_scroll)| {
-            let carry = window.use_keyed_state(id, cx, |_, _| 0f32);
-            (on_scroll, carry)
+        let mouse = self.mouse.map(|(id, hover, on_mouse)| {
+            let tracker = window.use_keyed_state(id, cx, |_, _| Tracker::default());
+            (tracker, hover, on_mouse)
         });
         let theme = Theme::of(cx);
         let family = theme.font_mono.clone();
@@ -331,7 +284,6 @@ impl RenderOnce for TextGrid {
             selection: theme.colors.selection,
         };
         let selection = self.selection;
-        let on_pointer = self.on_pointer;
         let measure = self.fit.map(|Fit { current, on_fit }| {
             let family = family.clone();
             canvas(
@@ -352,54 +304,49 @@ impl RenderOnce for TextGrid {
             .absolute()
             .size_full()
         });
+        let lines: Vec<(StyledText, SharedString)> = self
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(row, spans)| {
+                let col = self.cursor.and_then(|(r, c)| (r == row).then_some(c));
+                let pieces = mark(spans, col, selected_in(selection, row));
+                let (content, runs) = render_line(&pieces, &family, palette);
+                (StyledText::new(content.clone()).with_runs(runs), content)
+            })
+            .collect();
+        let mouse = mouse.map(|(tracker, hover, on_mouse)| {
+            let text_system = window.text_system();
+            let font_id = text_system.resolve_font(&font(family.clone()));
+            MouseArea {
+                lines: lines
+                    .iter()
+                    .map(|(text, content)| (text.layout().clone(), content.clone()))
+                    .collect(),
+                advance: text_system
+                    .advance(font_id, size, 'm')
+                    .map_or(size, |advance| advance.width),
+                line_height,
+                hover,
+                tracker,
+                on_mouse,
+            }
+        });
         div()
             .relative()
             .flex()
             .flex_col()
             .when(measure.is_some(), |d| d.size_full().overflow_hidden())
-            .font_family(family.clone())
+            .font_family(family)
             .text_size(size)
             .line_height(line_height)
             .children(measure)
-            .when_some(scroll, |d, (on_scroll, carry)| {
-                d.on_scroll_wheel(move |event: &ScrollWheelEvent, _, cx| {
-                    let (lines, rest) = wheel_lines(event.delta, line_height, *carry.read(cx));
-                    carry.update(cx, |carry, _| *carry = rest);
-                    if lines != 0 {
-                        on_scroll.dispatch(lines, cx);
-                    }
-                })
-            })
-            .children(self.lines.iter().enumerate().map(|(row, spans)| {
-                let col = self.cursor.and_then(|(r, c)| (r == row).then_some(c));
-                let pieces = mark(spans, col, selected_in(selection, row));
-                let (content, runs) = render_line(&pieces, &family, palette);
-                let text = StyledText::new(content.clone()).with_runs(runs);
-                let layout = text.layout().clone();
-                div()
-                    .h(line_height)
-                    .whitespace_nowrap()
-                    .when_some(on_pointer.clone(), |d, on_pointer| {
-                        let point = move |position| GridPoint {
-                            row,
-                            col: boundary(&layout, &content, position),
-                        };
-                        let on_press = on_pointer.clone();
-                        let press_at = point.clone();
-                        d.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
-                            on_press.dispatch(GridPointer::Press(press_at(event.position)), cx);
-                        })
-                        .on_mouse_move(
-                            move |event: &MouseMoveEvent, _, cx| {
-                                if event.pressed_button == Some(MouseButton::Left) {
-                                    on_pointer
-                                        .dispatch(GridPointer::Drag(point(event.position)), cx);
-                                }
-                            },
-                        )
-                    })
-                    .child(text)
-            }))
+            .when_some(mouse, |d, mouse| mouse.listen(d))
+            .children(
+                lines
+                    .into_iter()
+                    .map(|(text, _)| div().h(line_height).whitespace_nowrap().child(text)),
+            )
     }
 }
 
@@ -517,19 +464,6 @@ mod tests {
             cells_in(bounds(800., 540.), gpui::size(px(0.), px(0.))),
             (800, 540)
         );
-    }
-
-    #[test]
-    fn wheel_lines_scroll_up_for_positive_deltas_and_carry_fractions() {
-        let line = px(20.);
-        let lines = |y: f32| ScrollDelta::Lines(gpui::point(0., y));
-        let pixels = |y: f32| ScrollDelta::Pixels(gpui::point(px(0.), px(y)));
-
-        assert_eq!(wheel_lines(lines(3.), line, 0.), (-3, 0.));
-        assert_eq!(wheel_lines(lines(-1.), line, 0.), (1, 0.));
-        assert_eq!(wheel_lines(pixels(-50.), line, 0.), (2, 0.5));
-        assert_eq!(wheel_lines(pixels(-10.), line, 0.5), (1, 0.));
-        assert_eq!(wheel_lines(pixels(5.), line, 0.), (0, -0.25));
     }
 
     #[test]

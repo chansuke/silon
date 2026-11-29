@@ -1,12 +1,14 @@
-//! `TextGrid` reports its size once, wheel scrolling in lines, and where
-//! the mouse presses and drags.
+//! `TextGrid` reports its size once, and what the mouse does over it.
 
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, WindowOptions};
+use gpui::{
+    AppContext, Entity, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollWheelEvent,
+    TestAppContext, VisualTestContext, WindowOptions, point, px,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use silon_core::{Command, Feature, NoEffects};
 use silon_gpui::{Dispatcher, FeatureRoot, FeatureView, Store};
-use silon_ui::{GridPoint, GridPointer, GridSize, Span, TextGrid};
+use silon_ui::{GridMouse, GridMouseKind, GridSize, Span, TextGrid};
 
 struct Grid;
 
@@ -14,15 +16,15 @@ struct Grid;
 struct GridState {
     size: GridSize,
     reports: u32,
-    scrolled: Vec<i32>,
-    pointer: Vec<String>,
+    hover: bool,
+    mouse: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 enum GridAction {
     Fits(u16, u16),
-    Scrolled(i32),
-    Pointer(String),
+    Hover,
+    Mouse(String),
 }
 
 impl Feature for Grid {
@@ -37,8 +39,8 @@ impl Feature for Grid {
                 state.size = (cols, rows);
                 state.reports += 1;
             }
-            GridAction::Scrolled(lines) => state.scrolled.push(lines),
-            GridAction::Pointer(event) => state.pointer.push(event),
+            GridAction::Hover => state.hover = true,
+            GridAction::Mouse(event) => state.mouse.push(event),
         }
         Command::none()
     }
@@ -64,15 +66,24 @@ impl FeatureView<Grid> for GridView {
                 state.size,
                 dispatcher.map(|(cols, rows): GridSize| GridAction::Fits(cols, rows)),
             )
-            .on_scroll("grid", dispatcher.map(GridAction::Scrolled))
-            .on_pointer(dispatcher.map(|pointer| {
-                let (kind, GridPoint { row, col }) = match pointer {
-                    GridPointer::Press(point) => ("press", point),
-                    GridPointer::Drag(point) => ("drag", point),
-                };
-                GridAction::Pointer(format!("{kind} {row}:{col}"))
-            }))
+            .on_mouse("grid", state.hover, dispatcher.map(describe))
     }
+}
+
+/// The event, the character it is over and the nearest edge.
+fn describe(mouse: GridMouse) -> GridAction {
+    let kind = match mouse.kind {
+        GridMouseKind::Press(button) => format!("press {button:?}"),
+        GridMouseKind::Release(button) => format!("release {button:?}"),
+        GridMouseKind::Move(button) => format!("move {button:?}"),
+        GridMouseKind::Wheel(lines) => format!("wheel {lines}"),
+    };
+    let shift = if mouse.shift { " shift" } else { "" };
+    let (cell, edge) = (mouse.cell, mouse.edge);
+    GridAction::Mouse(format!(
+        "{kind} {}:{} {}:{}{shift}",
+        cell.row, cell.col, edge.row, edge.col
+    ))
 }
 
 type GridStore = Store<Grid, NoEffects>;
@@ -105,65 +116,121 @@ fn the_size_that_fits_is_reported_once(cx: &mut TestAppContext) {
     assert_eq!(state.reports, 1);
 }
 
+fn events(store: &Entity<GridStore>, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.run_until_parked();
+    store.read_with(cx, |store, _| store.state().mouse.clone())
+}
+
+/// A place on `row`. Rows are 18px high at the default 14px text, and the
+/// test font advances 0.6em, 8.4px, per character.
+fn place(x: f32, row: f32) -> Point<Pixels> {
+    point(px(x), px(18. * row + 9.))
+}
+
 #[gpui::test]
 fn wheel_events_become_whole_lines(cx: &mut TestAppContext) {
     let (store, cx) = open(cx);
-    let wheel = |y: f32| gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(20.), gpui::px(20.)),
-        delta: gpui::ScrollDelta::Lines(gpui::point(0., y)),
+    let wheel = |y: f32| ScrollWheelEvent {
+        position: place(20., 1.),
+        delta: ScrollDelta::Lines(point(0., y)),
         ..Default::default()
     };
 
     cx.simulate_event(wheel(2.));
     cx.simulate_event(wheel(-0.5));
     cx.simulate_event(wheel(-0.5));
-    cx.run_until_parked();
 
-    let scrolled = store.read_with(cx, |store, _| store.state().scrolled.clone());
-    assert_eq!(scrolled, [-2, 1]);
+    let wheels: Vec<String> = events(&store, cx)
+        .iter()
+        .map(|event| event.split(':').next().unwrap().to_owned())
+        .collect();
+    assert_eq!(wheels, ["wheel -2 1", "wheel 1 1"]);
 }
 
 #[gpui::test]
-fn presses_and_drags_land_between_characters(cx: &mut TestAppContext) {
+fn a_press_is_over_a_character_and_near_one_of_its_sides(cx: &mut TestAppContext) {
     let (store, cx) = open(cx);
-    // Rows are 18px high at the default 14px text.
-    let row = |n: f32| gpui::px(18. * n + 9.);
-
-    cx.simulate_mouse_down(
-        gpui::point(gpui::px(1.), row(0.)),
-        gpui::MouseButton::Left,
-        gpui::Modifiers::none(),
-    );
-    cx.simulate_mouse_move(
-        gpui::point(gpui::px(500.), row(1.)),
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    cx.simulate_mouse_move(
-        gpui::point(gpui::px(1.), row(0.)),
-        None,
-        gpui::Modifiers::none(),
-    );
-    cx.run_until_parked();
-
-    let pointer = store.read_with(cx, |store, _| store.state().pointer.clone());
-    assert_eq!(pointer, ["press 0:0", "drag 1:2"]);
-}
-
-#[gpui::test]
-fn a_press_lands_on_the_nearer_side_of_a_character(cx: &mut TestAppContext) {
-    let (store, cx) = open(cx);
-    // The test font advances 8px per character.
     for x in [3., 5., 11., 13.] {
-        let at = gpui::point(gpui::px(x), gpui::px(9.));
-        cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
-        cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_down(place(x, 0.), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(place(x, 0.), MouseButton::Left, Modifiers::none());
     }
+
+    let presses: Vec<String> = events(&store, cx).into_iter().step_by(2).collect();
+    assert_eq!(
+        presses,
+        [
+            "press Left 0:0 0:0",
+            "press Left 0:0 0:1",
+            "press Left 0:1 0:1",
+            "press Left 0:1 0:2",
+        ]
+    );
+}
+
+#[gpui::test]
+fn characters_are_counted_on_past_the_end_of_a_line(cx: &mut TestAppContext) {
+    let (store, cx) = open(cx);
+    // "hello" ends at 42px. Below the last line counts as the last line.
+    cx.simulate_mouse_down(place(43., 0.), MouseButton::Right, Modifiers::shift());
+    cx.simulate_mouse_down(place(60., 0.), MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_down(place(1., 5.), MouseButton::Left, Modifiers::none());
+
+    assert_eq!(
+        events(&store, cx),
+        [
+            "press Right 0:5 0:5 shift",
+            "press Middle 0:7 0:5",
+            "press Left 1:0 1:0",
+        ]
+    );
+}
+
+#[gpui::test]
+fn a_drag_reports_each_new_place_once_until_the_release(cx: &mut TestAppContext) {
+    let (store, cx) = open(cx);
+    let left = Some(MouseButton::Left);
+    cx.simulate_mouse_down(place(1., 0.), MouseButton::Left, Modifiers::none());
+    for x in [2., 9., 10.] {
+        cx.simulate_mouse_move(place(x, 0.), left, Modifiers::none());
+    }
+    // Outside the window, so also outside the grid.
+    cx.simulate_mouse_up(point(px(-5.), px(9.)), MouseButton::Left, Modifiers::none());
+
+    assert_eq!(
+        events(&store, cx),
+        [
+            "press Left 0:0 0:0",
+            "move Some(Left) 0:1 0:1",
+            "release Left 0:0 0:0",
+        ]
+    );
+}
+
+#[gpui::test]
+fn buttons_pressed_elsewhere_are_not_reported(cx: &mut TestAppContext) {
+    let (store, cx) = open(cx);
+    cx.update(|_, cx| store.update(cx, |store, cx| store.dispatch(GridAction::Hover, cx)));
     cx.run_until_parked();
 
-    let pointer = store.read_with(cx, |store, _| store.state().pointer.clone());
+    cx.simulate_mouse_move(place(9., 0.), Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(place(9., 0.), MouseButton::Left, Modifiers::none());
+
+    assert!(events(&store, cx).is_empty());
+}
+
+#[gpui::test]
+fn moves_without_a_button_are_reported_only_when_asked_for(cx: &mut TestAppContext) {
+    let (store, cx) = open(cx);
+    cx.simulate_mouse_move(place(1., 0.), None, Modifiers::none());
+    assert!(events(&store, cx).is_empty());
+
+    cx.update(|_, cx| store.update(cx, |store, cx| store.dispatch(GridAction::Hover, cx)));
+    cx.run_until_parked();
+    for x in [9., 10., 17.] {
+        cx.simulate_mouse_move(place(x, 0.), None, Modifiers::none());
+    }
     assert_eq!(
-        pointer,
-        ["press 0:0", "press 0:1", "press 0:1", "press 0:2"]
+        events(&store, cx),
+        ["move None 0:1 0:1", "move None 0:2 0:2"]
     );
 }
