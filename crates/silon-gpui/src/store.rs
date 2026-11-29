@@ -70,7 +70,7 @@ impl<F: Feature, R: EffectRunner<F>> Store<F, R> {
         let recorded = self
             .history
             .is_some()
-            .then(|| serde_json::to_value(&action));
+            .then(|| crate::history::Recorded::new::<F>(&action));
 
         let effects = F::update(&mut self.state, action).into_effects();
 

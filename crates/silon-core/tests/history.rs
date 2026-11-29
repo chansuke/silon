@@ -47,4 +47,29 @@ proptest! {
             prop_assert_eq!(Some(*entry), steps.get(seq as usize).map(|step| step.0));
         }
     }
+
+    /// Each entry overwrites one slot. Replacing the last entry when the
+    /// next one overwrites the same slot still replays to the final state.
+    #[test]
+    fn replacing_overwritten_entries_keeps_the_final_state(
+        capacity in 0_usize..8,
+        steps in prop::collection::vec((0_usize..3, any::<u8>()), 0..40),
+    ) {
+        let set = |slots: &mut [u8; 3], &(slot, value): &(usize, u8)| {
+            slots[slot] = value;
+            Ok(())
+        };
+        let mut history = History::new([0; 3], capacity);
+        let mut slots = [0; 3];
+        let mut last = None;
+        for &step in &steps {
+            set(&mut slots, &step).unwrap();
+            if last != Some(step.0) || history.replace_last(step).is_err() {
+                history.record(Some(step), &slots, set);
+            }
+            last = Some(step.0);
+            prop_assert_eq!(history.replay(None, set), Ok(slots));
+        }
+        prop_assert!(history.entries().count() <= capacity);
+    }
 }

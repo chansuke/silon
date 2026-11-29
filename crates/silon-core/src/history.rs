@@ -100,6 +100,19 @@ impl<S: Clone, E> History<S, E> {
         self.entries.push_back(entry);
     }
 
+    /// Puts `entry` in place of the newest one, under the same sequence
+    /// number, or gives it back when none is listed. Applying `entry` after
+    /// the one it replaces must give the same state as applying it alone.
+    pub fn replace_last(&mut self, entry: E) -> Result<(), E> {
+        match self.entries.back_mut() {
+            Some(last) => {
+                *last = entry;
+                Ok(())
+            }
+            None => Err(entry),
+        }
+    }
+
     fn restart_at(&mut self, current: &S) {
         self.base = current.clone();
         self.entries.clear();
@@ -207,6 +220,28 @@ mod tests {
         assert_eq!(history.replay(Some(4), push), Ok("12345".to_string()));
         assert_eq!(history.replay(None, push), Ok("12345".to_string()));
         assert_eq!(history.first_seq(), 2);
+    }
+
+    #[test]
+    fn replacing_the_last_entry_keeps_its_seq() {
+        let (mut history, _) = history_of(&[1, 2, 3], 2);
+
+        assert_eq!(history.replace_last(4), Ok(()));
+
+        assert_eq!(listed(&history), [(1, 2), (2, 4)]);
+        assert_eq!(history.replay(None, push), Ok("124".to_string()));
+        assert_eq!(
+            history.replay(Some(3), push),
+            Err(ReplayError::NotRecorded { seq: 3 })
+        );
+    }
+
+    #[test]
+    fn there_is_nothing_to_replace_without_entries() {
+        let (mut history, _) = history_of(&[1, 2], 0);
+
+        assert_eq!(history.replace_last(3), Err(3));
+        assert_eq!((history.base().as_str(), history.first_seq()), ("12", 2));
     }
 
     #[test]
