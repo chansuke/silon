@@ -400,6 +400,19 @@ impl Feature for Terminal {
     fn subscriptions(state: &TermState) -> Vec<Pty> {
         state.sessions.iter().map(|s| state.pty(s.id)).collect()
     }
+
+    fn coalesce_key(action: &TermAction) -> Option<String> {
+        match action {
+            // Each screen replaces the whole one before it.
+            TermAction::Painted { id, .. } => Some(format!("painted {id}")),
+            // The mouse changes nothing here, only in the session.
+            TermAction::Mouse(Mouse {
+                kind: MouseKind::Move(_),
+                ..
+            }) => Some("mouse move".into()),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]

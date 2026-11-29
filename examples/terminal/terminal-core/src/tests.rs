@@ -295,3 +295,56 @@ fn the_mouse_and_copying_without_a_session_do_nothing() {
 
     assert!(h.take_effects().is_empty());
 }
+
+#[test]
+fn only_screens_of_one_session_and_mouse_moves_coalesce() {
+    let painted = |id| TermAction::Painted {
+        id,
+        screen: Screen::default(),
+    };
+    let mouse = |kind| TermAction::Mouse(Mouse { kind, ..press() });
+    let key = |action| Terminal::coalesce_key(&action);
+
+    assert!(key(painted(0)).is_some());
+    assert_eq!(key(painted(0)), key(painted(0)));
+    assert_ne!(key(painted(0)), key(painted(1)));
+
+    let dragged = key(mouse(MouseKind::Move(Some(MouseButton::Left))));
+    assert!(dragged.is_some());
+    assert_eq!(dragged, key(mouse(MouseKind::Move(None))));
+    assert_ne!(dragged, key(painted(0)));
+
+    assert_eq!(key(TermAction::Mouse(press())), None);
+    assert_eq!(key(mouse(MouseKind::Wheel(1))), None);
+    assert_eq!(key(TermAction::NewSession), None);
+}
+
+#[test]
+fn actions_that_coalesce_leave_the_state_of_the_last_one() {
+    let painted = |text: &str| TermAction::Painted {
+        id: 0,
+        screen: Screen {
+            lines: vec![vec![Span {
+                text: text.into(),
+                ..Span::default()
+            }]],
+            ..Screen::default()
+        },
+    };
+    let moved = |col| {
+        TermAction::Mouse(Mouse {
+            kind: MouseKind::Move(None),
+            cell: at(0, col),
+            ..press()
+        })
+    };
+    for (first, second) in [(painted("a"), painted("b")), (moved(1), moved(2))] {
+        let (mut both, mut last) = (harness(), harness());
+        both.send(TermAction::NewSession)
+            .send(first)
+            .send(second.clone());
+        last.send(TermAction::NewSession).send(second);
+
+        assert_eq!(both.state, last.state);
+    }
+}
