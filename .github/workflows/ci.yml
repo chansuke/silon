@@ -30,6 +30,29 @@ jobs:
           cmd-format: nix develop -c {0}
           # Pull requests restore the cache that main saves.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # clippy, doc and test each compile ghostty-vt-sys on their own, and each
+      # would spend about three minutes building libghostty-vt. Build it once,
+      # and again only when the crate or the toolchain changes.
+      - name: Find the libghostty-vt version
+        id: libghostty-vt
+        run: |
+          checksum=$(grep -A 3 '^name = "ghostty-vt-sys"$' Cargo.lock | sed -n 's/^checksum = "\(.*\)"$/\1/p')
+          test -n "$checksum"
+          echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: libghostty-vt-cache
+        with:
+          path: ${{ runner.temp }}/libghostty-vt
+          key: libghostty-vt-${{ runner.os }}-${{ runner.arch }}-${{ steps.libghostty-vt.outputs.checksum }}-${{ hashFiles('flake.lock') }}
+      - name: Build libghostty-vt
+        if: steps.libghostty-vt-cache.outputs.cache-hit != 'true'
+        run: |
+          build="$RUNNER_TEMP/libghostty-vt-build"
+          nix develop -c cargo build --locked -p ghostty-vt-sys --target-dir "$build"
+          mkdir -p "$RUNNER_TEMP/libghostty-vt"
+          cp "$build"/debug/build/ghostty-vt-sys-*/out/zig-out/lib/libghostty-vt.a "$RUNNER_TEMP/libghostty-vt/"
+      - name: Use the built libghostty-vt
+        run: echo "GHOSTTY_VT_LIB_DIR=$RUNNER_TEMP/libghostty-vt" >> "$GITHUB_ENV"
       - name: Test the pure crates
         run: nix develop -c cargo test --locked -p silon-core -p counter-core -p todo-core -p herdboard-core -p terminal-core
       - name: Run clippy
