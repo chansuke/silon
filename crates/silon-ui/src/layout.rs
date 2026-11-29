@@ -133,7 +133,7 @@ impl<const ROW: bool> RenderOnce for Flex<ROW> {
         base.when_some(self.gap, |d, gap| d.gap(theme.space(gap)))
             .when_some(self.padding, |d, padding| d.p(theme.space(padding)))
             .when(self.fill, |d| d.size_full())
-            .when(self.grow, |d| d.flex_1().min_w_0())
+            .when(self.grow, |d| d.flex_1().min_w_0().min_h_0())
             .when(self.screen, |d| {
                 d.bg(theme.colors.background)
                     .text_color(theme.colors.text)
@@ -149,6 +149,7 @@ pub struct Panel {
     gap: Space,
     padding: Space,
     sidebar: bool,
+    grow: bool,
     children: Vec<AnyElement>,
 }
 
@@ -158,8 +159,15 @@ impl Panel {
             gap: Space::Md,
             padding: Space::Lg,
             sidebar: false,
+            grow: false,
             children: Vec::new(),
         }
+    }
+
+    /// Takes the remaining space along the parent's main axis.
+    pub fn grow(mut self) -> Self {
+        self.grow = true;
+        self
     }
 
     /// A panel beside the main content. Its width is the theme's, whatever
@@ -205,6 +213,7 @@ impl RenderOnce for Panel {
             .border_1()
             .border_color(theme.colors.border)
             .rounded(theme.radius_md)
+            .when(self.grow, |d| d.flex_1().min_w_0().min_h_0())
             .when(self.sidebar, |d| {
                 d.flex_none().w(theme.sidebar_width).overflow_hidden()
             })

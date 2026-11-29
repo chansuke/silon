@@ -57,10 +57,5 @@ fn main() {
 fn start_introspection(store: &gpui::Entity<TermStore>, cx: &mut App) {
     let registry = silon_introspect::IntrospectionRegistry::default();
     registry.register(store.update(cx, |store, cx| store.attach_introspection("terminal", cx)));
-
-    let addr = silon_introspect::DEFAULT_ADDR;
-    match silon_introspect::spawn_server(registry, addr) {
-        Ok(_) => eprintln!("introspection server listening on http://{addr}"),
-        Err(err) => eprintln!("introspection server failed to start on {addr}: {err}"),
-    }
+    silon_introspect::serve(registry);
 }

@@ -2,8 +2,8 @@
 //!
 //! Views build their screens from the stateless primitives here ([`Stack`],
 //! [`Row`], [`Panel`], [`Text`], [`Button`], [`Badge`], [`Checkbox`],
-//! [`KeyCapture`], [`TextGrid`]), which take every color, space and size from the active [`Theme`]. The
-//! `components` feature adds adapters around gpui-component's stateful
+//! [`KeyCapture`], [`List`], [`TextGrid`]), which take every color, space and
+//! size from the active [`Theme`]. The `components` feature adds adapters around gpui-component's stateful
 //! widgets.
 
 mod badge;
@@ -14,6 +14,7 @@ mod checkbox;
 pub mod components;
 mod key_capture;
 mod layout;
+mod list;
 mod text;
 mod text_grid;
 mod theme;
@@ -24,6 +25,7 @@ pub use caret::Caret;
 pub use checkbox::Checkbox;
 pub use key_capture::{KeyCapture, KeyPress};
 pub use layout::{Align, Flex, Justify, Panel, Row, Stack};
+pub use list::List;
 pub use text::{Text, TextSize};
 pub use text_grid::{
     GridButton, GridMouse, GridMouseKind, GridPoint, GridSize, Rgb, Span, TextGrid,

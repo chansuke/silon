@@ -79,7 +79,8 @@ Silon provides an opt-in introspection bridge behind the `introspect` Cargo feat
 - **Runtime Verification Flow** (when testing GUI behavior):
   1. Start the app with `--features introspect`.
   2. Query `GET /state/<feature>` to inspect current JSON state.
-  3. Send `POST /dispatch/<feature>` with a valid `Action` JSON payload to trigger deterministic transitions and verify the returned state.
+  3. Run several apps at once with `SILON_INTROSPECT_ADDR` (loopback only). Apps start the server with `silon_introspect::serve`.
+  4. Send `POST /dispatch/<feature>` with a valid `Action` JSON payload to trigger deterministic transitions and verify the returned state.
 
 ---
 

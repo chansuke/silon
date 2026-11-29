@@ -1,0 +1,25 @@
+[package]
+name = "inspector-app"
+description = "GPUI time-travel inspector for running Silon apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+## Lets agents inspect the inspector. Set SILON_INTROSPECT_ADDR, as the app
+## it inspects already uses the default address.
+introspect = ["silon-gpui/introspect", "dep:silon-introspect"]
+
+[dependencies]
+gpui.workspace = true
+inspector-core.workspace = true
+serde_json.workspace = true
+silon-core.workspace = true
+silon-gpui.workspace = true
+silon-introspect = { workspace = true, optional = true }
+silon-ui = { workspace = true, features = ["components"] }
+smol.workspace = true

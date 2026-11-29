@@ -1,0 +1,23 @@
+// Recorded by the Silon inspector. Replace `MyFeature` with the feature's
+// type. The expected state is what the app did: to reproduce a bug, change
+// it to what the app should have done.
+#[test]
+#[rustfmt::skip]
+fn recorded_counter_session() {
+    let base = r#"{"count":0,"loading":false}"#;
+    let actions = [
+        r#""Increment""#,
+        r#"{"RequestAsyncAdd":5}"#,
+        r#"{"RequestAsyncAdd":9}"#,
+        r#"{"AsyncAddCompleted":5}"#,
+    ];
+    let expected = r#"{"count":6,"loading":false}"#;
+
+    let base = serde_json::from_str(base).unwrap();
+    let mut harness = silon_core::TestHarness::<MyFeature>::new(base);
+    for action in actions {
+        harness.send(serde_json::from_str(action).unwrap());
+    }
+    let expected: serde_json::Value = serde_json::from_str(expected).unwrap();
+    assert_eq!(serde_json::to_value(&harness.state).unwrap(), expected);
+}

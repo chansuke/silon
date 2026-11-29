@@ -14,5 +14,5 @@ exclude_re = [
     # The default `Protocol::open` already writes nothing.
     'replace Protocol::open with \(\)',
     # These protocols take `Infallible` input, so `input` cannot be called.
-    'replace <impl Protocol for (Events|SendText)>::input with \(\)',
+    'replace <impl Protocol for (Events|SendText|Call)>::input with \(\)',
 ]

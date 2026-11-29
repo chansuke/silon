@@ -1,0 +1,24 @@
+[package]
+name = "inspector-core"
+description = "Pure time-travel inspector for running Silon apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+httparse.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+silon-core.workspace = true
+
+[dev-dependencies]
+counter-core.workspace = true
+herdboard-core.workspace = true
+proptest.workspace = true
+terminal-core.workspace = true
+todo-core.workspace = true

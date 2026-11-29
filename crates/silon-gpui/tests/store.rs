@@ -122,3 +122,15 @@ fn dispatch_after_store_release_is_ignored(cx: &mut TestAppContext) {
 
     cx.update(|cx| dispatcher.dispatch(TallyAction::Add(1), cx));
 }
+
+#[gpui::test]
+fn a_filtered_dispatcher_drops_what_has_no_action(cx: &mut TestAppContext) {
+    let store = cx.new(|cx| TallyStore::new(TallyState::default(), EchoRunner, cx));
+    let even = Dispatcher::from_store(store.downgrade())
+        .filter_map(|n: i32| (n % 2 == 0).then_some(TallyAction::Add(n)));
+
+    cx.update(|cx| (1..=4).for_each(|n| even.dispatch(n, cx)));
+
+    let log = store.read_with(cx, |store, _| store.state().log.clone());
+    assert_eq!(log, ["Add(2)", "Add(4)"]);
+}

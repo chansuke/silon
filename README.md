@@ -31,6 +31,15 @@ cargo test --workspace --all-features
 cargo run -p counter-app --features introspect   # HTTP API on 127.0.0.1:3737
 ```
 
+`inspector-app` travels through the history of any of these apps while they
+run. It shows what each action changed, sends actions, and copies a session as
+a Rust test. Start an app with its `introspect` feature, then the inspector:
+
+```sh
+cargo run -p todo-app --features introspect
+cargo run -p inspector-app   # or with another address: -- 127.0.0.1:3738
+```
+
 `herdboard-app` shows the terminals of a running
 [herdr-core](https://github.com/herdrdev/herdr-core). Click a live terminal's
 screen to type into it.
@@ -50,6 +59,9 @@ export VK_DRIVER_FILES=$(nix build --no-link --print-out-paths nixpkgs#mesa)/sha
 ```
 
 ## Introspection
+
+Apps serve on `127.0.0.1:3737`. To run several at once, give the others another
+loopback address in `SILON_INTROSPECT_ADDR`.
 
 ```sh
 curl http://127.0.0.1:3737/state/counter

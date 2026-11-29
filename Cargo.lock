@@ -3230,6 +3230,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "inspector-app"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "inspector-core",
+ "serde_json",
+ "silon-core",
+ "silon-gpui",
+ "silon-introspect",
+ "silon-ui",
+ "smol",
+]
+
+[[package]]
+name = "inspector-core"
+version = "0.1.0"
+dependencies = [
+ "counter-core",
+ "herdboard-core",
+ "httparse",
+ "proptest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "silon-core",
+ "terminal-core",
+ "todo-core",
+]
+
+[[package]]
 name = "instant"
 version = "0.1.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
