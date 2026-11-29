@@ -1,11 +1,11 @@
-//! Effects that need the app run on the main thread; the rest still reach
-//! the runner.
+//! A runner can use the app on the main thread, and do the rest in the
+//! background.
 
-use gpui::{AppContext, ClipboardItem, TestAppContext};
+use gpui::{App, AppContext, ClipboardItem, TestAppContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use silon_core::{BoxFuture, BoxStream, Command, EffectRunner, Feature};
-use silon_gpui::Store;
+use silon_core::{BoxFuture, BoxStream, Command, Feature};
+use silon_gpui::{AppEffectRunner, Store};
 
 struct Notes;
 
@@ -46,14 +46,17 @@ impl Feature for Notes {
     }
 }
 
-/// Saves in the background; copying never reaches it.
-struct Saver;
+/// Copies on the main thread and saves in the background.
+struct Desk;
 
-impl EffectRunner<Notes> for Saver {
-    fn run(&self, effect: NotesEffect) -> BoxFuture<'static, Option<NotesAction>> {
+impl AppEffectRunner<Notes> for Desk {
+    fn run(&self, effect: NotesEffect, cx: &mut App) -> BoxFuture<'static, Option<NotesAction>> {
         let done = match effect {
+            NotesEffect::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                format!("copied {text}")
+            }
             NotesEffect::Save(text) => format!("saved {text}"),
-            NotesEffect::Copy(text) => format!("runner copied {text}"),
         };
         Box::pin(async move { Some(NotesAction::Done(done)) })
     }
@@ -64,20 +67,11 @@ impl EffectRunner<Notes> for Saver {
 }
 
 #[gpui::test]
-fn the_app_runs_the_effects_it_takes_and_hands_back_the_rest(cx: &mut TestAppContext) {
-    let store = cx.new(|cx| {
-        Store::new(NotesState::default(), Saver, cx).on_app(|effect, cx| match effect {
-            NotesEffect::Copy(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                Ok(Some(NotesAction::Done(format!("copied {text}"))))
-            }
-            other => Err(other),
-        })
-    });
+fn a_runner_uses_the_app_at_once_and_follows_up_later(cx: &mut TestAppContext) {
+    let store = cx.new(|cx| Store::new(NotesState::default(), Desk, cx));
 
     store.update(cx, |store, cx| {
         store.dispatch(NotesAction::CopyAndSave("hi".into()), cx);
-        // The follow-up waits for a later turn, like a background one.
         assert!(store.state().log.is_empty());
     });
     assert_eq!(
