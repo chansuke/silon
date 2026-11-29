@@ -535,6 +535,28 @@ fn mouse_places_follow_a_resize() {
     assert_eq!(sent(&mut e, &press), "\x1b[<0;30;9M");
 }
 
+#[test]
+fn every_digit_and_letter_has_its_own_code() {
+    use key::Key as K;
+    let digits = [
+        K::Digit0,
+        K::Digit1,
+        K::Digit2,
+        K::Digit3,
+        K::Digit4,
+        K::Digit5,
+        K::Digit6,
+        K::Digit7,
+        K::Digit8,
+        K::Digit9,
+    ];
+    for (n, digit) in digits.into_iter().enumerate() {
+        assert_eq!(code(&n.to_string()), Some(digit));
+    }
+    assert_eq!(code("b"), Some(K::B));
+    assert_eq!(code("Y"), Some(K::Y));
+}
+
 /// An engine whose program asked for the kitty keyboard protocol, where
 /// keys with modifiers are sent as code points.
 fn kitty() -> Engine {
@@ -567,4 +589,64 @@ fn only_keys_that_type_a_character_have_a_code_point() {
     assert_eq!(code_point("space"), ' ');
     assert_eq!(code_point("enter"), '\0');
     assert_eq!(code_point(""), '\0');
+}
+
+#[test]
+fn shift_is_used_up_only_by_the_text_it_changes() {
+    let shift = |name: &str, text: Option<&str>| Key {
+        shift: true,
+        ..key(name, text)
+    };
+    let mut e = kitty();
+    assert_eq!(e.key(&shift("a", Some("A"))).unwrap(), b"A");
+    assert_eq!(e.key(&shift("enter", Some("\n"))).unwrap(), b"\x1b[13;2u");
+    assert_eq!(e.key(&shift("up", None)).unwrap(), b"\x1b[1;2A");
+    assert_eq!(e.key(&key("a", Some("a"))).unwrap(), b"a");
+}
+
+#[test]
+fn each_held_button_is_released_to_the_program() {
+    let mut e = engine(10, 2);
+    e.feed(b"\x1b[?1002h\x1b[?1006h");
+    let right = MouseButton::Right;
+    let events = [
+        mouse(MouseKind::Press(LEFT), 0, 0),
+        mouse(MouseKind::Press(right), 0, 1),
+        mouse(MouseKind::Release(LEFT), 0, 2),
+        // Released already, so it is not the program's any more.
+        mouse(MouseKind::Release(LEFT), 0, 3),
+        mouse(MouseKind::Release(right), 0, 4),
+    ];
+    assert_eq!(
+        sent(&mut e, &events).replace('\x1b', ""),
+        "[<0;1;1M[<2;2;1M[<0;3;1m[<2;5;1m"
+    );
+}
+
+#[test]
+fn the_mouse_outside_the_screen_is_at_its_nearest_cell() {
+    let mut e = engine(10, 3);
+    e.feed(b"\x1b[?1002h\x1b[?1006h");
+    let events = [
+        mouse(MouseKind::Press(LEFT), 3, 10),
+        mouse(MouseKind::Move(Some(LEFT)), 99, 4),
+        mouse(MouseKind::Move(Some(LEFT)), 1, 99),
+        mouse(MouseKind::Release(LEFT), 1, 99),
+    ];
+    assert_eq!(
+        sent(&mut e, &events).replace('\x1b', ""),
+        "[<0;10;3M[<32;5;3M[<32;10;2M[<0;10;2m"
+    );
+}
+
+#[test]
+fn a_selection_that_ends_where_the_screen_starts_is_not_visible() {
+    let mut e = engine(10, 2);
+    e.feed(b"one\r\ntwo");
+    select(&mut e, at(0, 0), at(1, 0));
+    assert_eq!(e.screen().unwrap().selection, Some((at(0, 0), at(1, 0))));
+
+    e.feed(b"\r\nthree");
+    assert_eq!(e.screen().unwrap().text(), ["two", "three"]);
+    assert_eq!(e.screen().unwrap().selection, None);
 }
