@@ -1,14 +1,14 @@
 //! Serves [`IntrospectionCommand`]s for a [`Store`] on the GPUI main thread.
 
 use gpui::Context;
-use silon_core::{EffectRunner, Feature};
+use silon_core::Feature;
 use silon_introspect::{IntrospectionCommand, StoreHandle};
 use tokio::sync::mpsc;
 
-use crate::Store;
 use crate::history::ActionHistory;
+use crate::{AppEffectRunner, Store};
 
-impl<F: Feature, R: EffectRunner<F>> Store<F, R> {
+impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
     /// Returns a handle through which introspection clients read this store's
     /// state, dispatch actions and fetch the action schema.
     ///

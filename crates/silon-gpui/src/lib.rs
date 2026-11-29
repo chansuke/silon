@@ -11,10 +11,12 @@ mod history;
 #[cfg(feature = "introspect")]
 mod introspect;
 mod root;
+mod runner;
 mod store;
 
 pub use dispatcher::Dispatcher;
 pub use root::{FeatureRoot, FeatureView};
+pub use runner::AppEffectRunner;
 pub use store::Store;
 
 #[cfg(feature = "introspect")]

@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use gpui::{App, WeakEntity, Window};
-use silon_core::{EffectRunner, Feature};
+use silon_core::Feature;
 
-use crate::Store;
+use crate::{AppEffectRunner, Store};
 
 type SendFn<A> = dyn Fn(A, &mut App) + Send + Sync;
 
@@ -30,7 +30,7 @@ impl<A: 'static> Dispatcher<A> {
     pub fn from_store<F, R>(weak: WeakEntity<Store<F, R>>) -> Self
     where
         F: Feature<Action = A>,
-        R: EffectRunner<F>,
+        R: AppEffectRunner<F>,
     {
         Self {
             send: Arc::new(move |action, cx| {
