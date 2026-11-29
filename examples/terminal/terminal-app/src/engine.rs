@@ -228,37 +228,17 @@ impl Engine {
             .filter(|_| cursor.visible)
             .map(|c| (c.y, c.x));
         let mut lines = Vec::new();
-        // Cells to find the character columns of, and those columns.
-        let wanted = [
-            cursor_at,
-            selected.map(|(from, _)| from),
-            selected.map(|(_, to)| to),
-        ];
-        let mut found = [None; 3];
-        let mut find = |cell: (u16, u16), chars: u16| {
-            for (wanted, found) in wanted.iter().zip(&mut found) {
-                if *wanted == Some(cell) {
-                    *found = Some((cell.0, chars));
-                }
-            }
-        };
         let mut rows = self.rows.update(&snapshot)?;
-        let mut y = 0u16;
         while let Some(row) = rows.next() {
             let mut cells = self.cells.update(row)?;
             let mut spans: Vec<Span> = Vec::new();
-            // Characters written so far, and where the line's styled or
-            // non-blank content ends.
-            let mut chars = 0u16;
-            let mut x = 0u16;
+            // Where the line's styled or non-blank content ends.
             let mut content_end = (0usize, 0usize);
             while let Some(cell) = cells.next() {
-                find((y, x), chars);
-                x += 1;
-                if matches!(
-                    cell.raw_cell()?.wide()?,
-                    CellWide::SpacerTail | CellWide::SpacerHead
-                ) {
+                let wide = cell.raw_cell()?.wide()?;
+                // A wide character before it takes the tail, and a head is
+                // the last cell of a row, left blank.
+                if matches!(wide, CellWide::SpacerTail | CellWide::SpacerHead) {
                     continue;
                 }
                 let style = cell.style()?;
@@ -273,6 +253,11 @@ impl Engine {
                 }
                 let graphemes = cell.graphemes()?;
                 let blank = graphemes.is_empty() || graphemes == [' '];
+                let cells = match wide {
+                    CellWide::Wide => Some(2),
+                    _ if graphemes.len() > 1 => Some(1),
+                    _ => None,
+                };
                 let text: String = if graphemes.is_empty() {
                     " ".into()
                 } else {
@@ -280,6 +265,7 @@ impl Engine {
                 };
                 let span = Span {
                     text,
+                    cells,
                     fg,
                     bg,
                     bold: style.bold,
@@ -289,20 +275,19 @@ impl Engine {
                 let plain = blank && bg.is_none() && !span.underline;
                 match spans.last_mut() {
                     Some(last)
-                        if (last.fg, last.bg, last.bold, last.italic, last.underline)
-                            == (span.fg, span.bg, span.bold, span.italic, span.underline) =>
+                        if (last.cells, span.cells) == (None, None)
+                            && (last.fg, last.bg, last.bold, last.italic, last.underline)
+                                == (span.fg, span.bg, span.bold, span.italic, span.underline) =>
                     {
                         last.text.push_str(&span.text);
                     }
                     _ => spans.push(span),
                 }
-                chars += 1;
                 if !plain {
                     let last = spans.len() - 1;
                     content_end = (spans.len(), spans[last].text.chars().count());
                 }
             }
-            find((y, x), chars);
             // Drop the blank, unstyled cells after the last content.
             let (keep, chars_in_last) = content_end;
             spans.truncate(keep);
@@ -310,14 +295,12 @@ impl Engine {
                 last.text = last.text.chars().take(chars_in_last).collect();
             }
             lines.push(spans);
-            y += 1;
         }
-        let [cursor, from, to] = found;
         let point = |(row, col)| Point { row, col };
         Ok(Screen {
             lines,
-            cursor,
-            selection: from.map(point).zip(to.map(point)),
+            cursor: cursor_at,
+            selection: selected.map(|(from, to)| (point(from), point(to))),
             scrolled_back: !self.terminal.is_viewport_active()?,
             hover: self.terminal.mode(Mode::ANY_MOUSE)?,
         })

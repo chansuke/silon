@@ -14,6 +14,11 @@ pub struct Rgb(pub u8, pub u8, pub u8);
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Span {
     pub text: String,
+    /// How many cells the whole text takes, when it is a single unit such
+    /// as a wide character or a letter with combining marks. Otherwise
+    /// each character takes one cell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cells: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fg: Option<Rgb>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -26,8 +31,8 @@ pub struct Span {
     pub underline: bool,
 }
 
-/// What a session shows. Columns count characters, so a wide character
-/// takes one.
+/// What a session shows. Columns count cells, so a wide character takes
+/// two.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Screen {
     pub lines: Vec<Vec<Span>>,
@@ -56,8 +61,7 @@ impl Screen {
     }
 }
 
-/// A place between characters on the screen: before the character at
-/// `col` on `row`.
+/// A cell of the screen, or the place on its left, depending on the use.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -89,9 +93,9 @@ pub enum MouseKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Mouse {
     pub kind: MouseKind,
-    /// The character under the pointer.
+    /// The cell under the pointer.
     pub cell: Point,
-    /// The nearest place between characters, where a selection would end.
+    /// The nearest place between two cells, where a selection would end.
     pub edge: Point,
     #[serde(default)]
     pub shift: bool,

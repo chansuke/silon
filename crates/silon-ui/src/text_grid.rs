@@ -1,9 +1,11 @@
+use std::cell::Cell as StdCell;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ElementId, FontStyle, FontWeight, Hsla, IntoElement, ParentElement, Pixels,
-    RenderOnce, Rgba, SharedString, Styled, StyledText, TextRun, UnderlineStyle, Window, canvas,
-    div, font, prelude::FluentBuilder, px,
+    App, Bounds, Div, ElementId, FontStyle, FontWeight, Hsla, IntoElement, ParentElement, Pixels,
+    Point, RenderOnce, Rgba, SharedString, Styled, StyledText, TextRun, UnderlineStyle, Window,
+    canvas, div, font, point, prelude::FluentBuilder, px,
 };
 use silon_gpui::Dispatcher;
 
@@ -39,6 +41,10 @@ impl From<Rgb> for Hsla {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Span {
     pub text: String,
+    /// How many cells the whole text takes, when it is a single unit such
+    /// as a wide character or a letter with combining marks. Otherwise
+    /// each character takes one cell.
+    pub cells: Option<usize>,
     pub fg: Option<Rgb>,
     pub bg: Option<Rgb>,
     pub bold: bool,
@@ -46,8 +52,8 @@ pub struct Span {
     pub underline: bool,
 }
 
-/// Lines of styled monospaced text, one column per character, with an
-/// optional block cursor. For content whose colors are data, such as a
+/// Lines of styled text on a grid of equal cells, with an optional block
+/// cursor. Every column counts cells, whatever the width of the glyphs. For content whose colors are data, such as a
 /// terminal screen.
 #[derive(IntoElement)]
 pub struct TextGrid {
@@ -62,8 +68,8 @@ pub struct TextGrid {
 /// Columns and rows of a grid.
 pub type GridSize = (u16, u16);
 
-/// A place between characters: before the character at `col` on `row`,
-/// both zero-based.
+/// A cell, or the place on its left, depending on the use. Both numbers
+/// are zero-based.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GridPoint {
     pub row: usize,
@@ -103,7 +109,7 @@ impl TextGrid {
         }
     }
 
-    /// Highlights the characters between `from` and `to`, in either order.
+    /// Highlights the cells between `from` and `to`, in either order.
     pub fn selection(mut self, from: GridPoint, to: GridPoint) -> Self {
         self.selection = Some((from.min(to), from.max(to)));
         self
@@ -137,7 +143,7 @@ impl TextGrid {
         self
     }
 
-    /// Draws a block cursor on `row`, `col` (zero-based, in characters).
+    /// Draws a block cursor on `row`, `col` (zero-based).
     pub fn cursor(mut self, row: usize, col: usize) -> Self {
         self.cursor = Some((row, col));
         self
@@ -152,12 +158,33 @@ enum Mark {
     Cursor,
 }
 
-/// Splits `line` into pieces that each draw one way: the cursor cell at
-/// `cursor`, the characters in `selected`, and the rest. A cursor past the
-/// end pads the line with spaces.
-fn mark(line: &[Span], cursor: Option<usize>, selected: Range<usize>) -> Vec<(Span, Mark)> {
-    let mark_of = |col: usize| {
-        if cursor == Some(col) {
+/// Text that draws one way and starts on a cell of its own.
+struct Piece<'a> {
+    text: String,
+    cells: usize,
+    /// Whether the text is one unit, rather than a character per cell.
+    unit: bool,
+    style: &'a Span,
+    mark: Mark,
+}
+
+/// Splits `line` into pieces: the cursor cell at `cursor`, the cells in
+/// `selected`, and the rest. Only ASCII text shares a piece. Any other
+/// character can come from a fallback font of another width, so it gets
+/// its own cells and cannot push what follows. A cursor past the end pads
+/// the line with spaces.
+fn pieces(line: &[Span], cursor: Option<usize>, selected: Range<usize>) -> Vec<Piece<'_>> {
+    static BLANK: Span = Span {
+        text: String::new(),
+        cells: None,
+        fg: None,
+        bg: None,
+        bold: false,
+        italic: false,
+        underline: false,
+    };
+    let mark_of = |col: usize, cells: usize| {
+        if cursor.is_some_and(|cursor| (col..col + cells).contains(&cursor)) {
             Mark::Cursor
         } else if selected.contains(&col) {
             Mark::Selected
@@ -165,40 +192,45 @@ fn mark(line: &[Span], cursor: Option<usize>, selected: Range<usize>) -> Vec<(Sp
             Mark::Plain
         }
     };
-    let len: usize = line.iter().map(|span| span.text.chars().count()).sum();
-    let pad = cursor.filter(|&col| col >= len).map(|col| Span {
-        text: " ".repeat(col + 1 - len),
-        ..Span::default()
-    });
-    let mut out = Vec::with_capacity(line.len() + 2);
+    let mut out: Vec<Piece> = Vec::with_capacity(line.len() + 2);
     let mut col = 0;
-    for span in line.iter().chain(pad.as_ref()) {
-        let mut piece = String::new();
-        let mut piece_mark = mark_of(col);
-        for ch in span.text.chars() {
-            let here = mark_of(col);
-            if here != piece_mark && !piece.is_empty() {
-                let text = std::mem::take(&mut piece);
-                out.push((
-                    Span {
-                        text,
-                        ..span.clone()
-                    },
-                    piece_mark,
-                ));
+    let mut push = |text: &str, cells: usize, unit: bool, style, joins: bool| {
+        let mark = mark_of(col, cells);
+        col += cells;
+        match out.last_mut() {
+            Some(last)
+                if joins
+                    && !last.unit
+                    && last.mark == mark
+                    && last.text.is_ascii()
+                    && text.is_ascii() =>
+            {
+                last.text.push_str(text);
+                last.cells += cells;
             }
-            piece_mark = here;
-            piece.push(ch);
-            col += 1;
+            _ => out.push(Piece {
+                text: text.to_owned(),
+                cells,
+                unit,
+                style,
+                mark,
+            }),
         }
-        if !piece.is_empty() {
-            out.push((
-                Span {
-                    text: piece,
-                    ..span.clone()
-                },
-                piece_mark,
-            ));
+        col
+    };
+    let mut end = 0;
+    for span in line {
+        if let Some(cells) = span.cells {
+            end = push(&span.text, cells, true, span, false);
+            continue;
+        }
+        for (i, ch) in span.text.chars().enumerate() {
+            end = push(ch.encode_utf8(&mut [0; 4]), 1, false, span, i > 0);
+        }
+    }
+    if let Some(cursor) = cursor {
+        for i in end..=cursor {
+            push(" ", 1, false, &BLANK, i > end);
         }
     }
     out
@@ -225,54 +257,48 @@ struct Palette {
     selection: Hsla,
 }
 
-fn render_line(
-    pieces: &[(Span, Mark)],
+/// Draws `piece` in a box exactly as wide as its cells, so that the glyphs
+/// have no say in where the next piece starts.
+fn render_piece(
+    piece: Piece,
     family: &SharedString,
     palette: Palette,
-) -> (SharedString, Vec<TextRun>) {
-    let mut content = String::new();
-    let mut runs = Vec::with_capacity(pieces.len());
-    for (span, mark) in pieces {
-        content.push_str(&span.text);
-        let mut run_font = font(family.clone());
-        if span.bold {
-            run_font.weight = FontWeight::BOLD;
-        }
-        if span.italic {
-            run_font.style = FontStyle::Italic;
-        }
-        let fg = span.fg.map_or(palette.text, Hsla::from);
-        let (color, background) = match mark {
-            Mark::Cursor => (palette.cursor_fg, Some(palette.cursor_bg)),
-            Mark::Selected => (fg, Some(palette.selection)),
-            Mark::Plain => (fg, span.bg.map(Hsla::from)),
-        };
-        runs.push(TextRun {
-            len: span.text.len(),
-            font: run_font,
-            color,
-            background_color: background,
-            underline: span.underline.then_some(UnderlineStyle {
-                thickness: px(1.),
-                color: None,
-                wavy: false,
-            }),
-            strikethrough: None,
-        });
+    cell: gpui::Size<Pixels>,
+) -> Div {
+    let style = piece.style;
+    let mut piece_font = font(family.clone());
+    if style.bold {
+        piece_font.weight = FontWeight::BOLD;
     }
-    if content.is_empty() {
-        // An empty line has no height; a space keeps the row.
-        content.push(' ');
-        runs.push(TextRun {
-            len: 1,
-            font: font(family.clone()),
-            color: palette.text,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        });
+    if style.italic {
+        piece_font.style = FontStyle::Italic;
     }
-    (content.into(), runs)
+    let fg = style.fg.map_or(palette.text, Hsla::from);
+    let (color, background) = match piece.mark {
+        Mark::Cursor => (palette.cursor_fg, Some(palette.cursor_bg)),
+        Mark::Selected => (fg, Some(palette.selection)),
+        Mark::Plain => (fg, style.bg.map(Hsla::from)),
+    };
+    let run = TextRun {
+        len: piece.text.len(),
+        font: piece_font,
+        color,
+        background_color: None,
+        underline: style.underline.then_some(UnderlineStyle {
+            thickness: px(1.),
+            color: None,
+            wavy: false,
+        }),
+        strikethrough: None,
+    };
+    div()
+        .flex_none()
+        .w(cell.width * piece.cells as f32)
+        .h(cell.height)
+        // A glyph narrower than its cells, as CJK often is, sits mid-way.
+        .when(piece.unit, |d| d.flex().justify_center())
+        .when_some(background, |d, background| d.bg(background))
+        .child(StyledText::new(piece.text).with_runs(vec![run]))
 }
 
 impl RenderOnce for TextGrid {
@@ -284,90 +310,79 @@ impl RenderOnce for TextGrid {
         let theme = Theme::of(cx);
         let family = theme.font_mono.clone();
         let size = theme.text_body;
-        let line_height = px((f32::from(size) * LINE_HEIGHT).round());
         let palette = Palette {
             text: theme.colors.text,
             cursor_fg: theme.colors.background,
             cursor_bg: theme.colors.accent,
             selection: theme.colors.selection,
         };
-        let selection = self.selection;
-        let measure = self.fit.map(|Fit { current, on_fit }| {
-            let family = family.clone();
-            canvas(
-                move |bounds, window, cx| {
-                    let text_system = window.text_system();
-                    let font_id = text_system.resolve_font(&font(family));
-                    let Ok(advance) = text_system.advance(font_id, size, 'm') else {
-                        return;
-                    };
-                    let cell = gpui::size(advance.width, line_height);
-                    let fits = cells_in(bounds, cell);
-                    if fits != current {
-                        cx.defer(move |cx| on_fit.dispatch(fits, cx));
+        let text_system = window.text_system();
+        let font_id = text_system.resolve_font(&font(family.clone()));
+        let cell = gpui::size(
+            text_system
+                .advance(font_id, size, 'm')
+                .map_or(size, |advance| advance.width),
+            px((f32::from(size) * LINE_HEIGHT).round()),
+        );
+
+        let fills = self.fit.is_some();
+        let rows = self.lines.len();
+        let origin = Rc::new(StdCell::new(Point::default()));
+        let caret = self
+            .caret
+            .zip(self.cursor)
+            .filter(|(_, (row, _))| *row < rows);
+        // Learns where the grid is, for what depends on it.
+        let layout = canvas(
+            {
+                let origin = origin.clone();
+                let fit = self.fit;
+                move |bounds, _, cx| {
+                    origin.set(bounds.origin);
+                    if let Some((caret, (row, col))) = caret {
+                        let at = point(cell.width * col as f32, cell.height * row as f32);
+                        let size = gpui::size(px(1.), cell.height);
+                        caret.set(Bounds::new(bounds.origin + at, size));
                     }
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .size_full()
-        });
-        let lines: Vec<(StyledText, SharedString)> = self
-            .lines
-            .iter()
-            .enumerate()
-            .map(|(row, spans)| {
-                let col = self.cursor.and_then(|(r, c)| (r == row).then_some(c));
-                let pieces = mark(spans, col, selected_in(selection, row));
-                let (content, runs) = render_line(&pieces, &family, palette);
-                (StyledText::new(content.clone()).with_runs(runs), content)
-            })
-            .collect();
-        let mouse = mouse.map(|(tracker, hover, on_mouse)| {
-            let text_system = window.text_system();
-            let font_id = text_system.resolve_font(&font(family.clone()));
-            MouseArea {
-                lines: lines
-                    .iter()
-                    .map(|(text, content)| (text.layout().clone(), content.clone()))
-                    .collect(),
-                advance: text_system
-                    .advance(font_id, size, 'm')
-                    .map_or(size, |advance| advance.width),
-                line_height,
-                hover,
-                tracker,
-                on_mouse,
-            }
-        });
-        // Comes after the lines, so that they are laid out by then.
-        let caret = self.caret.zip(self.cursor).and_then(|(caret, (row, col))| {
-            let (text, content) = lines.get(row)?;
-            let (index, _) = content.char_indices().nth(col)?;
-            let layout = text.layout().clone();
-            let place = move |_, _: &mut Window, _: &mut App| {
-                if let Some(origin) = layout.position_for_index(index) {
-                    caret.set(Bounds::new(origin, gpui::size(px(1.), line_height)));
+                    if let Some(Fit { current, on_fit }) = fit {
+                        let fits = cells_in(bounds, cell);
+                        if fits != current {
+                            cx.defer(move |cx| on_fit.dispatch(fits, cx));
+                        }
+                    }
                 }
-            };
-            Some(canvas(place, |_, (), _, _| {}).absolute())
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let mouse = mouse.map(|(tracker, hover, on_mouse)| MouseArea {
+            origin,
+            cell,
+            rows,
+            hover,
+            tracker,
+            on_mouse,
+        });
+        let (cursor, selection) = (self.cursor, self.selection);
+        let lines = self.lines.iter().enumerate().map(|(row, line)| {
+            let col = cursor.and_then(|(r, c)| (r == row).then_some(c));
+            div().flex().h(cell.height).whitespace_nowrap().children(
+                pieces(line, col, selected_in(selection, row))
+                    .into_iter()
+                    .map(|piece| render_piece(piece, &family, palette, cell)),
+            )
         });
         div()
             .relative()
             .flex()
             .flex_col()
-            .when(measure.is_some(), |d| d.size_full().overflow_hidden())
-            .font_family(family)
+            .when(fills, |d| d.size_full().overflow_hidden())
             .text_size(size)
-            .line_height(line_height)
-            .children(measure)
+            .line_height(cell.height)
+            .child(layout)
             .when_some(mouse, |d, mouse| mouse.listen(d))
-            .children(
-                lines
-                    .into_iter()
-                    .map(|(text, _)| div().h(line_height).whitespace_nowrap().child(text)),
-            )
-            .children(caret)
+            .children(lines)
     }
 }
 
@@ -382,78 +397,124 @@ mod tests {
         }
     }
 
-    fn texts(pieces: &[(Span, Mark)]) -> Vec<&str> {
-        pieces.iter().map(|(s, _)| s.text.as_str()).collect()
+    fn unit(text: &str, cells: usize) -> Span {
+        Span {
+            cells: Some(cells),
+            ..span(text)
+        }
     }
 
-    /// The cursor cell becomes a piece of its own; returns the pieces and
-    /// the cursor's index among them.
-    fn isolate(line: &[Span], col: usize) -> (Vec<(Span, Mark)>, usize) {
-        let pieces = mark(line, Some(col), 0..0);
-        let index = pieces.iter().position(|(_, m)| *m == Mark::Cursor).unwrap();
-        (pieces, index)
+    /// The text, width and mark of each piece.
+    fn split(
+        line: &[Span],
+        cursor: Option<usize>,
+        selected: Range<usize>,
+    ) -> Vec<(String, usize, Mark)> {
+        pieces(line, cursor, selected)
+            .into_iter()
+            .map(|piece| (piece.text, piece.cells, piece.mark))
+            .collect()
     }
+
+    fn piece(text: &str, cells: usize, mark: Mark) -> (String, usize, Mark) {
+        (text.into(), cells, mark)
+    }
+
+    use Mark::{Cursor, Plain, Selected};
 
     #[test]
-    fn the_cursor_cell_becomes_a_span_of_its_own() {
+    fn the_cursor_cell_is_a_piece_of_its_own_in_the_style_of_its_span() {
         let bold = Span {
             bold: true,
             ..span("cd")
         };
-        let (pieces, index) = isolate(&[span("ab"), bold.clone(), span("ef")], 3);
+        let line = [span("ab"), bold, span("ef")];
 
-        assert_eq!(texts(&pieces), ["ab", "c", "d", "ef"]);
-        assert_eq!(index, 2);
-        assert!(pieces[1].0.bold && pieces[2].0.bold);
-    }
-
-    #[test]
-    fn a_cursor_at_the_start_or_end_of_a_span_splits_once() {
-        let (pieces, index) = isolate(&[span("ab"), span("cd")], 2);
-        assert_eq!((texts(&pieces), index), (vec!["ab", "c", "d"], 1));
-
-        let (pieces, index) = isolate(&[span("ab")], 1);
-        assert_eq!((texts(&pieces), index), (vec!["a", "b"], 1));
+        assert_eq!(
+            split(&line, Some(3), 0..0),
+            [
+                piece("ab", 2, Plain),
+                piece("c", 1, Plain),
+                piece("d", 1, Cursor),
+                piece("ef", 2, Plain),
+            ]
+        );
+        let bold: Vec<bool> = pieces(&line, Some(3), 0..0)
+            .iter()
+            .map(|piece| piece.style.bold)
+            .collect();
+        assert_eq!(bold, [false, true, true, false]);
     }
 
     #[test]
     fn a_cursor_past_the_end_pads_the_line() {
-        let (pieces, index) = isolate(&[span("ab")], 4);
-        assert_eq!((texts(&pieces), index), (vec!["ab", "  ", " "], 2));
-
-        let (pieces, index) = isolate(&[span("ab")], 2);
-        assert_eq!((texts(&pieces), index), (vec!["ab", " "], 1));
-
-        let (pieces, index) = isolate(&[], 0);
-        assert_eq!((texts(&pieces), index), (vec![" "], 0));
+        assert_eq!(
+            split(&[span("ab")], Some(4), 0..0),
+            [
+                piece("ab", 2, Plain),
+                piece("  ", 2, Plain),
+                piece(" ", 1, Cursor)
+            ]
+        );
+        assert_eq!(
+            split(&[span("ab")], Some(2), 0..0),
+            [piece("ab", 2, Plain), piece(" ", 1, Cursor)]
+        );
+        assert_eq!(split(&[], Some(0), 0..0), [piece(" ", 1, Cursor)]);
+        assert_eq!(split(&[], None, 0..9), []);
     }
 
     #[test]
-    fn characters_count_as_one_column_each() {
-        let (pieces, index) = isolate(&[span("日本語")], 1);
-        assert_eq!((texts(&pieces), index), (vec!["日", "本", "語"], 1));
+    fn only_ascii_shares_a_piece() {
+        assert_eq!(
+            split(&[span("ab─→cd")], None, 0..0),
+            [
+                piece("ab", 2, Plain),
+                piece("─", 1, Plain),
+                piece("→", 1, Plain),
+                piece("cd", 2, Plain),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_unit_takes_its_cells_and_is_marked_as_a_whole() {
+        let line = [unit("日", 2), unit("e\u{301}", 1), unit("a", 2), span("x")];
+        let texts = |cursor, selected| split(&line, cursor, selected);
+
+        for cursor in [0, 1] {
+            assert_eq!(texts(Some(cursor), 0..0)[0], piece("日", 2, Cursor));
+        }
+        assert_eq!(
+            texts(Some(5), 2..3),
+            [
+                piece("日", 2, Plain),
+                piece("e\u{301}", 1, Selected),
+                piece("a", 2, Plain),
+                piece("x", 1, Cursor),
+            ]
+        );
     }
 
     #[test]
     fn a_selection_splits_spans_and_gives_way_to_the_cursor() {
-        let marks = |pieces: &[(Span, Mark)]| pieces.iter().map(|(_, m)| *m).collect::<Vec<_>>();
-
-        let pieces = mark(&[span("abc"), span("def")], None, 1..4);
-        assert_eq!(texts(&pieces), ["a", "bc", "d", "ef"]);
         assert_eq!(
-            marks(&pieces),
-            [Mark::Plain, Mark::Selected, Mark::Selected, Mark::Plain]
+            split(&[span("abc"), span("def")], None, 1..4),
+            [
+                piece("a", 1, Plain),
+                piece("bc", 2, Selected),
+                piece("d", 1, Selected),
+                piece("ef", 2, Plain),
+            ]
         );
-
-        let pieces = mark(&[span("abcd")], Some(2), 0..usize::MAX);
-        assert_eq!(texts(&pieces), ["ab", "c", "d"]);
         assert_eq!(
-            marks(&pieces),
-            [Mark::Selected, Mark::Cursor, Mark::Selected]
+            split(&[span("abcd")], Some(2), 0..usize::MAX),
+            [
+                piece("ab", 2, Selected),
+                piece("c", 1, Cursor),
+                piece("d", 1, Selected),
+            ]
         );
-
-        let pieces = mark(&[span("ab")], None, 0..0);
-        assert_eq!(marks(&pieces), [Mark::Plain]);
     }
 
     #[test]
@@ -492,31 +553,27 @@ mod tests {
         let cx = cx.add_empty_window();
         let mut caret_at = |cursor: Option<(usize, usize)>| {
             let caret = Caret::default();
-            let mut grid = TextGrid::new(vec![vec![span("ab")], vec![span("日本")]]).caret(&caret);
+            let lines = vec![vec![span("ab")], vec![unit("日", 2), unit("本", 2)]];
+            let mut grid = TextGrid::new(lines).caret(&caret);
             if let Some((row, col)) = cursor {
                 grid = grid.cursor(row, col);
             }
             let space = gpui::size(px(400.), px(300.));
-            cx.draw(gpui::point(px(10.), px(20.)), space, |_, _| {
-                div().child(grid)
-            });
+            cx.draw(point(px(10.), px(20.)), space, |_, _| div().child(grid));
             caret.bounds()
         };
-        // Rows are 18px high, and the test font advances 8.4px.
-        let at = |x: f32, y: f32| {
-            let origin = gpui::point(px(x), px(y));
-            Some(Bounds::new(origin, gpui::size(px(1.), px(18.))))
+        // Cells are 8.4px by 18px with the test font.
+        let mut check = |cursor, x: f32, y: f32| {
+            let caret = caret_at(Some(cursor)).unwrap();
+            assert!((f32::from(caret.left()) - x).abs() < 0.1, "{caret:?}");
+            assert_eq!(caret.top(), px(y));
+            assert_eq!(caret.size, gpui::size(px(1.), px(18.)));
         };
+        check((0, 0), 10., 20.);
+        check((0, 4), 43.6, 20.);
+        // After a wide character.
+        check((1, 2), 26.8, 38.);
 
-        assert_eq!(caret_at(Some((0, 0))), at(10., 20.));
-        assert_eq!(caret_at(Some((1, 1))).map(|b| b.origin.y), Some(px(38.)));
-        assert!(caret_at(Some((1, 1))).unwrap().left() > px(10.));
-        // Past the end of the line, where the cursor pads it.
-        let past_end = caret_at(Some((0, 4))).unwrap();
-        assert!(
-            (f32::from(past_end.left()) - 43.6).abs() < 0.1,
-            "{past_end:?}"
-        );
         assert_eq!(caret_at(Some((2, 0))), None);
         assert_eq!(caret_at(None), None);
     }

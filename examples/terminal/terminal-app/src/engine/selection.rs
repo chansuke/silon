@@ -29,7 +29,14 @@ impl Edge {
         let (y, x) = if at.row > last_row {
             (last_row, cols)
         } else {
-            (at.row, cell_column(terminal, at, cols)?)
+            (at.row, at.col.min(cols))
+        };
+        // The middle of a wide character is not between two characters.
+        let x = match x < cols
+            && terminal.grid_ref(viewport(x, y))?.cell()?.wide()? == CellWide::SpacerTail
+        {
+            true => x - 1,
+            false => x,
         };
         let after = x == cols;
         let cell = terminal.track_grid_ref(viewport(x - u16::from(after), y))?;
@@ -45,24 +52,6 @@ impl Edge {
 
 fn viewport(x: u16, y: u16) -> GridPoint {
     GridPoint::Viewport(PointCoordinate { x, y: y.into() })
-}
-
-/// The cell column where character `at.col` of row `at.row`, or of the
-/// last row, starts, or `cols` past the last one. A wide character takes two cells.
-pub fn cell_column(terminal: &Terminal, at: Point, cols: u16) -> Result<u16, Error> {
-    let row = at.row.min(terminal.rows()? - 1);
-    let mut chars = 0;
-    for x in 0..cols {
-        let cell = terminal.grid_ref(viewport(x, row))?.cell()?;
-        if matches!(cell.wide()?, CellWide::SpacerTail | CellWide::SpacerHead) {
-            continue;
-        }
-        if chars == at.col {
-            return Ok(x);
-        }
-        chars += 1;
-    }
-    Ok(cols)
 }
 
 pub struct Selection {

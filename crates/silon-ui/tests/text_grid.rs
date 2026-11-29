@@ -70,7 +70,7 @@ impl FeatureView<Grid> for GridView {
     }
 }
 
-/// The event, the character it is over and the nearest edge.
+/// The event, the cell it is over and the nearest edge.
 fn describe(mouse: GridMouse) -> GridAction {
     let kind = match mouse.kind {
         GridMouseKind::Press(button) => format!("press {button:?}"),
@@ -148,7 +148,7 @@ fn wheel_events_become_whole_lines(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_press_is_over_a_character_and_near_one_of_its_sides(cx: &mut TestAppContext) {
+fn a_press_is_over_a_cell_and_near_one_of_its_sides(cx: &mut TestAppContext) {
     let (store, cx) = open(cx);
     for x in [3., 5., 11., 13.] {
         cx.simulate_mouse_down(place(x, 0.), MouseButton::Left, Modifiers::none());
@@ -168,9 +168,9 @@ fn a_press_is_over_a_character_and_near_one_of_its_sides(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn characters_are_counted_on_past_the_end_of_a_line(cx: &mut TestAppContext) {
+fn cells_go_on_past_the_end_of_a_line_and_stop_at_the_last_row(cx: &mut TestAppContext) {
     let (store, cx) = open(cx);
-    // "hello" ends at 42px. Below the last line counts as the last line.
+    // "hello" ends at 42px.
     cx.simulate_mouse_down(place(43., 0.), MouseButton::Right, Modifiers::shift());
     cx.simulate_mouse_down(place(60., 0.), MouseButton::Middle, Modifiers::none());
     cx.simulate_mouse_down(place(1., 5.), MouseButton::Left, Modifiers::none());
@@ -179,7 +179,7 @@ fn characters_are_counted_on_past_the_end_of_a_line(cx: &mut TestAppContext) {
         events(&store, cx),
         [
             "press Right 0:5 0:5 shift",
-            "press Middle 0:7 0:5",
+            "press Middle 0:7 0:7",
             "press Left 1:0 1:0",
         ]
     );

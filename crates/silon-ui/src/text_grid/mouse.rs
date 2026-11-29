@@ -1,8 +1,11 @@
 //! What the mouse does over a [`TextGrid`](super::TextGrid).
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
     App, Entity, InteractiveElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, SharedString, TextLayout, point,
+    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, Size,
 };
 use silon_gpui::Dispatcher;
 
@@ -41,15 +44,13 @@ pub enum GridMouseKind {
     Wheel(i32),
 }
 
-/// One thing the mouse did. Columns count characters, so a wide character
-/// takes one, as it does for the cursor.
+/// One thing the mouse did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GridMouse {
     pub kind: GridMouseKind,
-    /// The character under the pointer. Past the end of its line, the
-    /// count goes on as if the line were filled with spaces.
+    /// The cell under the pointer.
     pub cell: GridPoint,
-    /// The nearest place between characters, the end of the line at most.
+    /// The nearest place between two cells of the row.
     pub edge: GridPoint,
     pub shift: bool,
     pub alt: bool,
@@ -67,12 +68,12 @@ pub(super) struct Tracker {
     last: Option<(GridPoint, GridPoint)>,
 }
 
-/// The laid out lines, and where to report what the mouse does over them.
+/// Where the cells are, and where to report what the mouse does over them.
 pub(super) struct MouseArea {
-    pub lines: Vec<(TextLayout, SharedString)>,
-    /// The width of a character past the end of a line.
-    pub advance: Pixels,
-    pub line_height: Pixels,
+    /// The top left of the grid, once it is laid out.
+    pub origin: Rc<Cell<Point<Pixels>>>,
+    pub cell: Size<Pixels>,
+    pub rows: usize,
     /// Whether to report moves without a button.
     pub hover: bool,
     pub tracker: Entity<Tracker>,
@@ -80,18 +81,19 @@ pub(super) struct MouseArea {
 }
 
 impl MouseArea {
-    /// The character under `position` and the edge nearest to it, on the
-    /// nearest line.
+    /// The cell under `position` and the edge nearest to it, on the
+    /// nearest row.
     fn locate(&self, position: Point<Pixels>) -> Option<(GridPoint, GridPoint)> {
-        let top = self.lines.first()?.0.bounds().top();
-        // Saturates: above the first line is row 0.
-        let row = ((position.y - top) / self.line_height).floor() as usize;
-        let row = row.min(self.lines.len() - 1);
-        let (layout, content) = &self.lines[row];
-        let middle = layout.bounds().center().y;
-        let (cell, edge) = columns(layout, content, point(position.x, middle), self.advance);
-        let on_row = |col| GridPoint { row, col };
-        Some((on_row(cell), on_row(edge)))
+        let last = self.rows.checked_sub(1)?;
+        let from = position - self.origin.get();
+        let cols = from.x / self.cell.width;
+        // The casts saturate: left of and above the grid is 0.
+        let row = ((from.y / self.cell.height) as usize).min(last);
+        let on_row = |col: f32| GridPoint {
+            row,
+            col: col as usize,
+        };
+        Some((on_row(cols), on_row(cols.round())))
     }
 
     fn report(
@@ -165,7 +167,7 @@ impl MouseArea {
             return;
         };
         let lines = self.tracker.update(cx, |tracker, _| {
-            let (lines, carry) = wheel_lines(event.delta, self.line_height, tracker.carry);
+            let (lines, carry) = wheel_lines(event.delta, self.cell.height, tracker.carry);
             tracker.carry = carry;
             lines
         });
@@ -176,7 +178,7 @@ impl MouseArea {
 
     /// Reports what the mouse does over `element`.
     pub fn listen<E: InteractiveElement>(self, element: E) -> E {
-        let area = std::rc::Rc::new(self);
+        let area = Rc::new(self);
         let (moved, wheel) = (area.clone(), area.clone());
         let element = element
             .on_mouse_move(move |event, _, cx| moved.moved(event, cx))
@@ -199,34 +201,6 @@ impl MouseArea {
     }
 }
 
-/// The column of the character under `position` and of the edge nearest
-/// to it, in a line laid out from `content`.
-fn columns(
-    layout: &TextLayout,
-    content: &str,
-    position: Point<Pixels>,
-    advance: Pixels,
-) -> (usize, usize) {
-    let index = layout
-        .index_for_position(position)
-        .unwrap_or_else(|nearest| nearest)
-        .min(content.len());
-    let col = content[..index].chars().count();
-    let x_of = |index| layout.position_for_index(index).map(|at| at.x);
-    match content[index..].chars().next() {
-        Some(under) => {
-            let sides = x_of(index).zip(x_of(index + under.len_utf8()));
-            let past_middle = sides.is_some_and(|(left, right)| position.x > (left + right) / 2.);
-            (col, col + usize::from(past_middle))
-        }
-        None => {
-            let past_end = x_of(index).map_or(0., |end| (position.x - end) / advance);
-            // Saturates: never left of the end.
-            (col + past_end.floor() as usize, col)
-        }
-    }
-}
-
 /// The whole lines a wheel event scrolls, up when negative, and the
 /// fraction left to carry to the next one.
 fn wheel_lines(delta: ScrollDelta, line_height: Pixels, carry: f32) -> (i32, f32) {
@@ -244,7 +218,7 @@ fn wheel_lines(delta: ScrollDelta, line_height: Pixels, carry: f32) -> (i32, f32
 
 #[cfg(test)]
 mod tests {
-    use gpui::px;
+    use gpui::{point, px};
 
     use super::*;
 

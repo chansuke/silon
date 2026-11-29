@@ -95,6 +95,7 @@ fn lines(screen: &Screen) -> Vec<Vec<Span>> {
                 .iter()
                 .map(|span| Span {
                     text: span.text.clone(),
+                    cells: span.cells.map(usize::from),
                     fg: span.fg.map(content_color),
                     bg: span.bg.map(content_color),
                     bold: span.bold,
