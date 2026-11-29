@@ -31,6 +31,8 @@ jobs:
           # Run cargo and rustc from the dev shell, not the runner's rustup.
           cmd-format: nix develop -c {0}
           save-if: false
+      - uses: $/.github/actions/libghostty-vt
+        id: libghostty-vt
       # A pull request mutates only the lines it changes unless it edits
       # mutation config, manifests, or integration tests (in which case all
       # listed crates are mutated). Schedules mutate everything.
@@ -47,6 +49,8 @@ jobs:
             echo "DIFF_FILE=$RUNNER_TEMP/changes.diff" >> "$GITHUB_ENV"
           fi
       - name: Check that the tests catch each mutant
+        env:
+          GHOSTTY_VT_LIB_DIR: ${{ steps.libghostty-vt.outputs.lib-dir }}
         run: |
           mutants_args=()
           if [ -n "${DIFF_FILE:-}" ]; then
@@ -54,7 +58,7 @@ jobs:
           fi
           nix develop -c cargo mutants --all-features -o "$RUNNER_TEMP" "${mutants_args[@]}" \
             -p silon-core -p counter-core -p todo-core -p herdboard-core -p terminal-core \
-            -p silon-introspect -p silon-gpui -p silon-mcp
+            -p terminal-engine -p silon-introspect -p silon-gpui -p silon-mcp
       - name: Report the mutants the tests missed
         if: ${{ !cancelled() }}
         run: |
