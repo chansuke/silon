@@ -249,40 +249,34 @@ fn a_one_row_terminal_still_pages_by_one_line() {
     assert_eq!(h.take_effects(), [input(0, Input::Scroll(-1))]);
 }
 
-#[test]
-fn the_wheel_scrolls_the_active_session() {
-    let mut h = harness();
-    h.send(TermAction::NewSession);
-    h.take_effects();
-
-    h.send(TermAction::Scroll(-3)).send(TermAction::Scroll(0));
-
-    assert_eq!(h.take_effects(), [input(0, Input::Scroll(-3))]);
-}
-
 fn at(row: u16, col: u16) -> Point {
     Point { row, col }
 }
 
+fn press() -> Mouse {
+    Mouse {
+        kind: MouseKind::Press(MouseButton::Left),
+        cell: at(1, 1),
+        edge: at(1, 2),
+        shift: false,
+        alt: false,
+        ctrl: false,
+    }
+}
+
 #[test]
-fn selecting_and_copying_go_to_the_active_session() {
+fn the_mouse_and_copying_go_to_the_active_session() {
     let mut h = harness();
     h.send(TermAction::NewSession)
         .send(TermAction::NewSession)
         .send(TermAction::Activate(0));
     h.take_effects();
 
-    h.send(TermAction::SelectFrom(at(1, 1)))
-        .send(TermAction::SelectTo(at(0, 7)))
-        .send(TermAction::Copy);
+    h.send(TermAction::Mouse(press())).send(TermAction::Copy);
 
     assert_eq!(
         h.take_effects(),
-        [
-            input(0, Input::SelectFrom(at(1, 1))),
-            input(0, Input::SelectTo(at(0, 7))),
-            input(0, Input::Copy),
-        ]
+        [input(0, Input::Mouse(press())), input(0, Input::Copy)]
     );
 }
 
@@ -295,11 +289,9 @@ fn the_text_a_session_copied_goes_to_the_clipboard() {
 }
 
 #[test]
-fn selecting_without_a_session_does_nothing() {
+fn the_mouse_and_copying_without_a_session_do_nothing() {
     let mut h = harness();
-    h.send(TermAction::SelectFrom(at(0, 0)))
-        .send(TermAction::SelectTo(at(0, 1)))
-        .send(TermAction::Copy);
+    h.send(TermAction::Mouse(press())).send(TermAction::Copy);
 
     assert!(h.take_effects().is_empty());
 }

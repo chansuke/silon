@@ -15,7 +15,7 @@ use std::time::Duration;
 use futures::Stream;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use silon_core::{BoxStream, Mailbox};
-use terminal_core::{Input, Pty as PtyKey, TermAction};
+use terminal_core::{Input, MouseKind, Pty as PtyKey, TermAction};
 
 use crate::engine::{Engine, Report};
 use crate::pty::Pty;
@@ -252,13 +252,11 @@ impl Session {
                 running.writer.write_all(&bytes)?;
                 return Ok(true);
             }
-            Input::SelectFrom(at) => {
-                running.engine.select_from(at).map_err(io_error)?;
-                return Ok(true);
-            }
-            Input::SelectTo(at) => {
-                running.engine.select_to(at).map_err(io_error)?;
-                return Ok(true);
+            Input::Mouse(mouse) => {
+                let bytes = running.engine.mouse(&mouse).map_err(io_error)?;
+                running.writer.write_all(&bytes)?;
+                // A move without a button changes nothing here.
+                return Ok(mouse.kind != MouseKind::Move(None));
             }
             Input::Copy => {
                 if let Some(text) = running.engine.selected_text().map_err(io_error)? {
