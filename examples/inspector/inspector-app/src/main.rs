@@ -58,6 +58,11 @@ fn main() {
     });
 }
 
+// An app that answers late because nothing has changed is not lost.
+#[cfg(feature = "introspect")]
+const _: () =
+    assert!(silon_introspect::HISTORY_WAIT.as_secs() < inspector_core::CHANGE_TIMEOUT.as_secs());
+
 #[cfg(feature = "introspect")]
 fn start_introspection(store: &gpui::Entity<InspectorStore>, cx: &mut App) {
     let registry = silon_introspect::IntrospectionRegistry::default();

@@ -18,7 +18,8 @@ fn history(base: Value, first: u64, actions: &[Value]) -> Value {
         .zip(actions)
         .map(|(seq, action)| json!({ "seq": seq, "action": action }))
         .collect();
-    json!({ "base": base, "dropped": first, "entries": entries })
+    let revision = first + actions.len() as u64;
+    json!({ "base": base, "dropped": first, "revision": revision, "entries": entries })
 }
 
 /// Takes the effects and returns the requests among them with their ids.
@@ -30,9 +31,10 @@ fn calls(h: &mut Harness) -> Vec<(u64, Request)> {
         .filter_map(|effect| match effect {
             InspectorEffect::Call { id, addr, request } => {
                 assert_eq!(addr, "app:1");
+                let waits = matches!(request, Request::Get(path) if path.contains("?after="));
                 let limit = InspectorEffect::Wait {
                     id: *id,
-                    delay: TIMEOUT,
+                    delay: if waits { CHANGE_TIMEOUT } else { TIMEOUT },
                 };
                 assert!(effects.contains(&limit), "{request:?} has no time limit");
                 Some((*id, request.clone()))
@@ -62,6 +64,15 @@ fn fail(h: &mut Harness, id: u64, failure: Failure) {
         id,
         result: Err(failure),
     });
+}
+
+/// Ends the wait under way and returns the request for a change after
+/// `revision` that follows.
+fn follow(h: &mut Harness, revision: u64) -> u64 {
+    let id = pause(h);
+    h.take_effects();
+    h.send(InspectorAction::Elapsed { id });
+    call(h, get(&format!("/history/one?after={revision}")))
 }
 
 /// The wait before the next poll.
@@ -124,7 +135,7 @@ fn shown(h: &Harness) -> Option<(u64, Option<Value>, Option<Value>)> {
 }
 
 #[test]
-fn connecting_shows_the_first_feature_and_keeps_polling() {
+fn connecting_shows_the_first_feature_and_then_waits_for_changes() {
     let (mut h, id) = asking();
     assert_eq!(h.state.link, Link::Online);
     assert_eq!(h.state.feature.as_deref(), Some("one"));
@@ -132,14 +143,11 @@ fn connecting_shows_the_first_feature_and_keeps_polling() {
 
     answer(&mut h, id, history(json!(0), 0, &[]));
     let id = pause(&h);
-    assert_eq!(
-        h.take_effects(),
-        [InspectorEffect::Wait { id, delay: POLL }]
-    );
+    assert_eq!(h.take_effects(), [InspectorEffect::Wait { id, delay: GAP }]);
     assert_eq!(h.state.moment, None);
 
     h.send(InspectorAction::Elapsed { id });
-    call(&mut h, get("/history/one"));
+    call(&mut h, get("/history/one?after=0"));
     h.send(InspectorAction::Elapsed { id });
     assert!(h.take_effects().is_empty(), "a wait counts once");
 }
@@ -212,10 +220,8 @@ fn returning_to_the_shown_action_stops_loading_the_other() {
 }
 
 fn poll(h: &mut Harness, answered: Value) {
-    let id = pause(h);
-    h.take_effects();
-    h.send(InspectorAction::Elapsed { id });
-    let id = call(h, get("/history/one"));
+    let revision = h.state.timeline.as_ref().unwrap().revision;
+    let id = follow(h, revision);
     answer(h, id, answered);
 }
 
@@ -242,8 +248,11 @@ fn live_follows_new_actions_and_a_selection_stays() {
 fn an_action_that_was_coalesced_is_loaded_again() {
     let mut h = showing();
     let actions = [json!("Go"), json!({ "Add": 2 }), json!({ "Add": 9 })];
-    poll(&mut h, history(json!(10), 4, &actions));
+    let mut coalesced = history(json!(10), 4, &actions);
+    coalesced["revision"] = json!(8);
+    poll(&mut h, coalesced);
     settle(&mut h, 5, 6);
+    follow(&mut h, 8);
 
     let moment = h.state.moment.as_ref().unwrap();
     assert_eq!(moment.entry, entry(6, json!({ "Add": 9 })));
@@ -281,6 +290,14 @@ fn a_restarted_app_starts_over_however_much_it_has_recorded() {
         assert_eq!(shown(&h), None, "it is from before the restart");
     }
 
+    // The same actions, but fewer than the app had coalesced into them.
+    let actions = [json!("Go"), json!({ "Add": 2 }), json!({ "Add": 3 })];
+    let mut h = showing();
+    let mut restarted = history(json!(0), 4, &actions);
+    restarted["revision"] = json!(6);
+    poll(&mut h, restarted);
+    assert_eq!(shown(&h), None);
+
     // Older actions that are no longer listed are no sign of a restart.
     let mut h = showing();
     h.send(InspectorAction::Select(6));
@@ -301,10 +318,7 @@ fn a_restarted_app_starts_over_however_much_it_has_recorded() {
 #[test]
 fn the_last_action_loaded_from_a_lost_app_stays_and_can_be_copied() {
     let mut h = showing();
-    let wait = pause(&h);
-    h.take_effects();
-    h.send(InspectorAction::Elapsed { id: wait });
-    let id = call(&mut h, get("/history/one"));
+    let id = follow(&mut h, 7);
     fail(&mut h, id, Failure::Unreachable("refused".into()));
     h.take_effects();
 
@@ -345,10 +359,7 @@ fn a_state_that_cannot_be_replayed_says_why() {
 #[test]
 fn a_lost_app_keeps_its_history_and_is_tried_less_and_less_often() {
     let mut h = showing();
-    let wait = pause(&h);
-    h.take_effects();
-    h.send(InspectorAction::Elapsed { id: wait });
-    let mut id = call(&mut h, get("/history/one"));
+    let mut id = follow(&mut h, 7);
 
     for millis in [500, 1000, 2000, 4000, 8000, 8000] {
         fail(&mut h, id, Failure::Unreachable("refused".into()));
@@ -372,6 +383,7 @@ fn a_lost_app_keeps_its_history_and_is_tried_less_and_less_often() {
     answer(&mut h, id, features(&["one"]));
     assert_eq!((&h.state.link, h.state.failures), (&Link::Online, 0));
     assert_eq!(shown(&h).unwrap().0, 6);
+    // Not after a revision, which the app may reach again after a restart.
     call(&mut h, get("/history/one"));
 }
 
@@ -395,7 +407,7 @@ fn a_request_without_an_answer_fails_in_time() {
     let Link::Offline { error, .. } = &h.state.link else {
         panic!("{:?}", h.state.link)
     };
-    assert_eq!(error, "no answer in 5 seconds");
+    assert_eq!(error, "no answer in time");
 
     h.take_effects();
     answer(&mut h, id, history(json!(0), 0, &[]));
@@ -478,10 +490,7 @@ fn switching_the_feature_of_a_lost_app_leaves_the_retry_alone() {
 #[test]
 fn a_reconnected_app_without_the_feature_shows_its_first() {
     let mut h = showing();
-    let wait = pause(&h);
-    h.take_effects();
-    h.send(InspectorAction::Elapsed { id: wait });
-    let id = call(&mut h, get("/history/one"));
+    let id = follow(&mut h, 7);
     fail(&mut h, id, Failure::Refused("unknown feature `one`".into()));
     let wait = pause(&h);
     h.take_effects();
@@ -544,17 +553,17 @@ fn steps_move_through_the_listed_actions_and_stop_at_the_ends() {
 }
 
 #[test]
-fn a_draft_is_sent_and_the_history_is_read_at_once() {
+fn a_sent_draft_leaves_its_result_to_the_request_under_way() {
     let mut h = showing();
+    let waiting = follow(&mut h, 7);
     h.send(InspectorAction::Draft(r#"{"Add": 1}"#.into()))
         .send(InspectorAction::SendDraft);
     let request = Request::Post("/dispatch/one".into(), json!({ "Add": 1 }));
     let id = call(&mut h, request);
 
-    let waiting = pause(&h);
     answer(&mut h, id, json!(1));
-    call(&mut h, get("/history/one"));
-    assert!(!h.state.pending.contains_key(&waiting));
+    assert!(h.take_effects().is_empty());
+    assert_eq!(h.state.pending.get(&waiting), Some(&Purpose::History));
     let notice = h.state.notice.clone().unwrap();
     assert_eq!((notice.text.as_str(), notice.failed), ("Sent.", false));
 

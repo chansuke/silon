@@ -19,10 +19,16 @@ use silon_core::{Command, Feature};
 
 use http::{Failure, Request, encode_segment};
 
-/// How long after an answer the history is asked for again.
-pub const POLL: Duration = Duration::from_millis(500);
+/// How long after an answer to ask for the next change. The first action
+/// after a quiet moment shows at once, and a busy app is drawn twice a second.
+pub const GAP: Duration = Duration::from_millis(500);
 /// How long a request may take.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a request for a change may take. The app answers it after 10
+/// seconds even if nothing has changed.
+pub const CHANGE_TIMEOUT: Duration = Duration::from_secs(15);
+/// The first wait between attempts to connect.
+pub const MIN_RETRY: Duration = Duration::from_millis(500);
 /// The longest wait between attempts to connect.
 pub const MAX_RETRY: Duration = Duration::from_secs(8);
 
@@ -40,6 +46,8 @@ pub struct Timeline {
     pub entries: Vec<Entry>,
     /// Actions that are no longer listed.
     pub dropped: u64,
+    /// Changes with every action, also when it coalesces into the newest.
+    pub revision: u64,
 }
 
 impl Timeline {
@@ -57,7 +65,9 @@ impl Timeline {
             let new = newer.entries.iter().find(|new| new.seq == old.seq);
             new.is_none_or(|new| new == old)
         };
-        newer.recorded() >= self.recorded() && settled.iter().all(same)
+        newer.recorded() >= self.recorded()
+            && newer.revision >= self.revision
+            && settled.iter().all(same)
     }
 }
 
@@ -249,6 +259,10 @@ pub fn preview(value: &Value, limit: usize) -> String {
     format!("{text}{}", if whole { "" } else { "…" })
 }
 
+fn history_path(feature: &str) -> String {
+    format!("/history/{}", encode_segment(feature))
+}
+
 impl InspectorState {
     pub fn new(addr: String) -> Self {
         Self {
@@ -322,6 +336,15 @@ impl InspectorState {
     }
 
     fn call(&mut self, purpose: Purpose, request: Request) -> InspectorCommand {
+        self.call_within(TIMEOUT, purpose, request)
+    }
+
+    fn call_within(
+        &mut self,
+        limit: Duration,
+        purpose: Purpose,
+        request: Request,
+    ) -> InspectorCommand {
         let id = self.register(purpose);
         Command::batch([
             Command::perform(InspectorEffect::Call {
@@ -329,7 +352,7 @@ impl InspectorState {
                 addr: self.addr.clone(),
                 request,
             }),
-            Command::perform(InspectorEffect::Wait { id, delay: TIMEOUT }),
+            Command::perform(InspectorEffect::Wait { id, delay: limit }),
         ])
     }
 
@@ -338,14 +361,20 @@ impl InspectorState {
         Command::perform(InspectorEffect::Wait { id, delay })
     }
 
-    /// Asks for the history, or for the features when none is known or the
-    /// app may have changed. Replaces any poll under way.
+    /// Asks for the next change of the history, or for the features when
+    /// none is known or the app may have changed. Replaces any poll under way.
     fn poll(&mut self) -> InspectorCommand {
         self.forget(&[Purpose::Pause, Purpose::Features, Purpose::History]);
         match &self.feature {
             Some(feature) if self.link == Link::Online => {
-                let path = format!("/history/{}", encode_segment(feature));
-                self.call(Purpose::History, Request::Get(path))
+                let path = history_path(feature);
+                match &self.timeline {
+                    Some(Timeline { revision, .. }) => {
+                        let request = Request::Get(format!("{path}?after={revision}"));
+                        self.call_within(CHANGE_TIMEOUT, Purpose::History, request)
+                    }
+                    None => self.call(Purpose::History, Request::Get(path)),
+                }
             }
             _ => self.call(Purpose::Features, Request::Get("/features".into())),
         }
@@ -355,7 +384,7 @@ impl InspectorState {
     fn lose(&mut self, error: String) -> InspectorCommand {
         self.pending.clear();
         self.loading = None;
-        let retry = POLL
+        let retry = MIN_RETRY
             .saturating_mul(2_u32.saturating_pow(self.failures))
             .min(MAX_RETRY);
         self.failures = self.failures.saturating_add(1);
@@ -399,9 +428,14 @@ impl InspectorState {
             let first = self.features.first().map(|info| info.name.clone());
             self.show(first);
         }
-        match self.feature {
-            Some(_) => self.poll(),
-            None => self.pause(POLL),
+        match &self.feature {
+            // Whatever there is now: the app may have restarted, and could
+            // be back at the revision shown.
+            Some(feature) => {
+                let request = Request::Get(history_path(feature));
+                self.call(Purpose::History, request)
+            }
+            None => self.pause(MIN_RETRY),
         }
     }
 
@@ -422,7 +456,7 @@ impl InspectorState {
             self.selection = Selection::Live;
         }
         let load = self.load();
-        Command::batch([load, self.pause(POLL)])
+        Command::batch([load, self.pause(GAP)])
     }
 
     /// Loads the states around the selected action, unless they are shown
@@ -575,8 +609,9 @@ impl Feature for Inspector {
                         Command::none()
                     }
                     (Purpose::Dispatch, Ok(_)) => {
+                        // The poll under way answers with what it changed.
                         state.report(Ok("Sent.".into()));
-                        state.poll()
+                        Command::none()
                     }
                     (Purpose::Dispatch, Err(failure)) => {
                         state.report(Err(failure.message().to_owned()));
@@ -589,8 +624,7 @@ impl Feature for Inspector {
                 return match state.pending.get(&id) {
                     Some(Purpose::Pause) => state.poll(),
                     Some(_) => {
-                        let error = format!("no answer in {} seconds", TIMEOUT.as_secs());
-                        let result = Err(Failure::Unreachable(error));
+                        let result = Err(Failure::Unreachable("no answer in time".into()));
                         Self::update(state, InspectorAction::Answered { id, result })
                     }
                     None => Command::none(),
