@@ -89,7 +89,7 @@ impl SilonMcp {
     }
 
     #[tool(
-        description = "Return the recent actions of a feature (up to 256), oldest first: {base, dropped, entries: [{seq, action}]}. Applying the entries to base gives the current state."
+        description = "Return the recent actions of a feature (up to 256), oldest first: {base, dropped, revision, entries: [{seq, action}]}. Applying the entries to base gives the current state."
     )]
     async fn get_history(
         &self,

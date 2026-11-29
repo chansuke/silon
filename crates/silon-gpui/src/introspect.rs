@@ -23,9 +23,11 @@ impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
         name: impl Into<String>,
         cx: &mut Context<Self>,
     ) -> StoreHandle {
-        if self.history.is_none() {
-            self.history = Some(ActionHistory::new(self.state().clone()));
-        }
+        let history = match self.history.take() {
+            Some(history) => history,
+            None => ActionHistory::new(self.state().clone()),
+        };
+        let revisions = self.history.insert(history).revisions();
         let (tx, mut rx) = mpsc::unbounded_channel();
         cx.spawn(async move |this, cx| {
             while let Some(command) = rx.recv().await {
@@ -38,7 +40,7 @@ impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
             }
         })
         .detach();
-        StoreHandle::new(name, tx)
+        StoreHandle::new(name, tx, revisions)
     }
 
     fn answer(&mut self, command: IntrospectionCommand, cx: &mut Context<Self>) {

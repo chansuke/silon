@@ -8,11 +8,11 @@ mod registry;
 pub mod server;
 
 pub use registry::IntrospectionRegistry;
-pub use server::{ADDR_VAR, DEFAULT_ADDR, router, serve, spawn_server};
+pub use server::{ADDR_VAR, DEFAULT_ADDR, HISTORY_WAIT, router, serve, spawn_server};
 
 use std::sync::Arc;
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 /// A request to the UI side that owns a store.
 pub enum IntrospectionCommand {
@@ -42,13 +42,21 @@ pub enum IntrospectionCommand {
 pub struct StoreHandle {
     name: Arc<str>,
     tx: mpsc::UnboundedSender<IntrospectionCommand>,
+    revision: watch::Receiver<u64>,
 }
 
 impl StoreHandle {
-    pub fn new(name: impl Into<String>, tx: mpsc::UnboundedSender<IntrospectionCommand>) -> Self {
+    /// `revision` holds the revision of the store's history. It changes
+    /// whenever the history does, and closes when the store is gone.
+    pub fn new(
+        name: impl Into<String>,
+        tx: mpsc::UnboundedSender<IntrospectionCommand>,
+        revision: watch::Receiver<u64>,
+    ) -> Self {
         Self {
             name: name.into().into(),
             tx,
+            revision,
         }
     }
 
@@ -79,11 +87,22 @@ impl StoreHandle {
     }
 
     /// Returns the actions recorded since introspection was attached:
-    /// `{"base": state, "dropped": n, "entries": [{"seq": n, "action": action}]}`.
-    /// Applying the entries to `base` in order gives the current state.
+    /// `{"base": state, "dropped": n, "revision": n, "entries": [{"seq": n, "action": action}]}`.
+    /// Applying the entries to `base` in order gives the current state. The
+    /// revision counts every action, even one that took the place of another.
     pub async fn get_history(&self) -> Result<serde_json::Value, String> {
         self.request(|reply| IntrospectionCommand::GetHistory { reply })
             .await
+    }
+
+    /// Waits until the revision of the history is not `revision`, without
+    /// involving the thread that owns the store.
+    pub async fn history_changed(&self, revision: u64) -> Result<(), String> {
+        let mut current = self.revision.clone();
+        match current.wait_for(|current| *current != revision).await {
+            Ok(_) => Ok(()),
+            Err(_) => Err(self.gone()),
+        }
     }
 
     /// Replays the recorded actions from the base up to and including entry
@@ -117,6 +136,7 @@ mod tests {
     /// only action is `"Increment"`.
     pub(crate) fn fake_store(name: &str) -> StoreHandle {
         let (tx, mut rx) = mpsc::unbounded_channel();
+        let (revision, revisions) = watch::channel(0);
         tokio::spawn(async move {
             let mut count = 0_u64;
             while let Some(command) = rx.recv().await {
@@ -127,6 +147,7 @@ mod tests {
                     IntrospectionCommand::DispatchAction { action_json, reply } => {
                         let result = if action_json == json!("Increment") {
                             count += 1;
+                            revision.send_replace(count);
                             Ok(json!({ "count": count }))
                         } else {
                             Err(format!("unknown action: {action_json}"))
@@ -140,8 +161,12 @@ mod tests {
                         let entries: Vec<_> = (0..count)
                             .map(|seq| json!({ "seq": seq, "action": "Increment" }))
                             .collect();
-                        let history =
-                            json!({ "base": { "count": 0 }, "dropped": 0, "entries": entries });
+                        let history = json!({
+                            "base": { "count": 0 },
+                            "dropped": 0,
+                            "revision": count,
+                            "entries": entries,
+                        });
                         reply.send(history).ok();
                     }
                     IntrospectionCommand::Replay { through, reply } => {
@@ -161,7 +186,7 @@ mod tests {
                 }
             }
         });
-        StoreHandle::new(name, tx)
+        StoreHandle::new(name, tx, revisions)
     }
 
     #[tokio::test]
@@ -184,6 +209,7 @@ mod tests {
             Ok(json!({
                 "base": { "count": 0 },
                 "dropped": 0,
+                "revision": 1,
                 "entries": [{ "seq": 0, "action": "Increment" }],
             }))
         );
@@ -201,11 +227,12 @@ mod tests {
     async fn handle_reports_a_store_that_stopped() {
         let (tx, rx) = mpsc::unbounded_channel();
         drop(rx);
-        let handle = StoreHandle::new("gone", tx);
+        let (revision, revisions) = watch::channel(0);
+        drop(revision);
+        let handle = StoreHandle::new("gone", tx, revisions);
+        let gone = "store `gone` is no longer running".to_string();
 
-        assert_eq!(
-            handle.get_state().await,
-            Err("store `gone` is no longer running".to_string())
-        );
+        assert_eq!(handle.get_state().await, Err(gone.clone()));
+        assert_eq!(handle.history_changed(0).await, Err(gone));
     }
 }

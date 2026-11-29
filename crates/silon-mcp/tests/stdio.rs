@@ -7,13 +7,14 @@ use serde_json::{Value, json};
 use silon_introspect::{IntrospectionCommand, IntrospectionRegistry, StoreHandle, router};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A store whose state is a number and whose only action is `"Increment"`.
 fn counter_store() -> StoreHandle {
     let (tx, mut rx) = mpsc::unbounded_channel();
+    let (revision, revisions) = watch::channel(0);
     tokio::spawn(async move {
         let mut count = 0_u64;
         while let Some(command) = rx.recv().await {
@@ -24,6 +25,7 @@ fn counter_store() -> StoreHandle {
                 IntrospectionCommand::DispatchAction { action_json, reply } => {
                     let result = if action_json == json!("Increment") {
                         count += 1;
+                        revision.send_replace(count);
                         Ok(json!(count))
                     } else {
                         Err(format!("invalid action: {action_json}"))
@@ -53,7 +55,7 @@ fn counter_store() -> StoreHandle {
             }
         }
     });
-    StoreHandle::new("counter", tx)
+    StoreHandle::new("counter", tx, revisions)
 }
 
 /// Serves the router on a free loopback port and returns its URL.
