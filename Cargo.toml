@@ -13,6 +13,7 @@ members = [
     "examples/herdboard/herdboard-core",
     "examples/herdboard/herdboard-app",
     "examples/inspector/inspector-core",
+    "examples/inspector/inspector-app",
     "examples/terminal/terminal-core",
     "examples/terminal/terminal-engine",
     "examples/terminal/terminal-app",

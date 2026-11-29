@@ -3230,6 +3230,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "inspector-app"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "inspector-core",
+ "serde_json",
+ "silon-core",
+ "silon-gpui",
+ "silon-introspect",
+ "silon-ui",
+ "smol",
+]
+
+[[package]]
 name = "inspector-core"
 version = "0.1.0"
 dependencies = [
