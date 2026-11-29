@@ -58,7 +58,7 @@ impl MouseReports {
             MouseKind::Move(button) => (Action::Motion, button.map(button_of), 1),
             // The wheel is two more buttons, pressed once per line.
             MouseKind::Wheel(lines) => {
-                let button = if lines < 0 {
+                let button = if lines.is_negative() {
                     Button::Four
                 } else {
                     Button::Five
@@ -67,6 +67,8 @@ impl MouseReports {
             }
         };
 
+        // The encoder drops most events outside the screen, but a drag can
+        // go on there.
         let (cols, rows) = (terminal.cols()?, terminal.rows()?);
         let y = mouse.cell.row.min(rows - 1);
         let x = mouse.cell.col.min(cols - 1);
@@ -85,7 +87,6 @@ impl MouseReports {
             });
         self.encoder
             .set_options_from_terminal(terminal)
-            .set_any_button_pressed(!self.held.is_empty())
             .set_size(EncoderSize {
                 screen_width: cols.into(),
                 screen_height: rows.into(),

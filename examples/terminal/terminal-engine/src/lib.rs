@@ -134,15 +134,9 @@ impl Engine {
             } else {
                 Mods::empty()
             })
-            .set_utf8(text);
-        if let Some(c) = key
-            .key
-            .chars()
-            .next()
-            .filter(|_| key.key.chars().count() == 1)
-        {
-            self.event.set_unshifted_codepoint(c);
-        }
+            .set_utf8(text)
+            // The event still holds the last key's, so always set it.
+            .set_unshifted_codepoint(code_point(&key.key));
         self.keys.set_options_from_terminal(&self.terminal);
         let mut bytes = Vec::new();
         self.keys.encode_to_vec(&self.event, &mut bytes)?;
@@ -304,6 +298,17 @@ impl Engine {
             scrolled_back: !self.terminal.is_viewport_active()?,
             hover: self.terminal.mode(Mode::ANY_MOUSE)?,
         })
+    }
+}
+
+/// The character a key named the way GPUI names it types without
+/// modifiers, or NUL, which stands for none.
+fn code_point(name: &str) -> char {
+    let mut chars = name.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => c,
+        _ if name == "space" => ' ',
+        _ => '\0',
     }
 }
 

@@ -534,3 +534,37 @@ fn mouse_places_follow_a_resize() {
     let press = [mouse(MouseKind::Press(LEFT), 8, 29)];
     assert_eq!(sent(&mut e, &press), "\x1b[<0;30;9M");
 }
+
+/// An engine whose program asked for the kitty keyboard protocol, where
+/// keys with modifiers are sent as code points.
+fn kitty() -> Engine {
+    let mut e = engine(10, 1);
+    e.feed(b"\x1b[>1u");
+    e
+}
+
+fn ctrl(name: &str) -> Key {
+    Key {
+        ctrl: true,
+        ..key(name, None)
+    }
+}
+
+#[test]
+fn kitty_keys_are_named_by_their_own_code_point() {
+    let mut e = kitty();
+    assert_eq!(e.key(&ctrl("a")).unwrap(), b"\x1b[97;5u");
+    assert_eq!(e.key(&ctrl(";")).unwrap(), b"\x1b[59;5u");
+    // Not by the one of the key before it.
+    assert_eq!(e.key(&ctrl("space")).unwrap(), b"\x1b[32;5u");
+    assert_eq!(kitty().key(&ctrl("space")).unwrap(), b"\x1b[32;5u");
+}
+
+#[test]
+fn only_keys_that_type_a_character_have_a_code_point() {
+    assert_eq!(code_point("a"), 'a');
+    assert_eq!(code_point("é"), 'é');
+    assert_eq!(code_point("space"), ' ');
+    assert_eq!(code_point("enter"), '\0');
+    assert_eq!(code_point(""), '\0');
+}
