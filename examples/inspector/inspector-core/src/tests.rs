@@ -1,0 +1,577 @@
+use serde_json::json;
+use silon_core::TestHarness;
+
+use super::*;
+
+type Harness = TestHarness<Inspector>;
+
+fn get(path: &str) -> Request {
+    Request::Get(path.into())
+}
+
+fn entry(seq: u64, action: Value) -> Entry {
+    Entry { seq, action }
+}
+
+fn history(base: Value, first: u64, actions: &[Value]) -> Value {
+    let entries: Vec<Value> = (first..)
+        .zip(actions)
+        .map(|(seq, action)| json!({ "seq": seq, "action": action }))
+        .collect();
+    json!({ "base": base, "dropped": first, "entries": entries })
+}
+
+/// Takes the effects and returns the requests among them with their ids.
+/// Each must come with its time limit.
+fn calls(h: &mut Harness) -> Vec<(u64, Request)> {
+    let effects = h.take_effects();
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            InspectorEffect::Call { id, addr, request } => {
+                assert_eq!(addr, "app:1");
+                let limit = InspectorEffect::Wait {
+                    id: *id,
+                    delay: TIMEOUT,
+                };
+                assert!(effects.contains(&limit), "{request:?} has no time limit");
+                Some((*id, request.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Takes the effects, which must hold exactly one request, for `request`.
+fn call(h: &mut Harness, request: Request) -> u64 {
+    let calls = calls(h);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].1, request);
+    calls[0].0
+}
+
+fn answer(h: &mut Harness, id: u64, answer: Value) {
+    h.send(InspectorAction::Answered {
+        id,
+        result: Ok(answer),
+    });
+}
+
+fn fail(h: &mut Harness, id: u64, failure: Failure) {
+    h.send(InspectorAction::Answered {
+        id,
+        result: Err(failure),
+    });
+}
+
+/// The wait before the next poll.
+fn pause(h: &Harness) -> u64 {
+    let mut pauses = h
+        .state
+        .pending
+        .iter()
+        .filter(|(_, purpose)| **purpose == Purpose::Pause);
+    let (id, _) = pauses.next().expect("no wait");
+    assert_eq!(pauses.next(), None, "two waits would poll twice as often");
+    *id
+}
+
+fn features(names: &[&str]) -> Value {
+    names
+        .iter()
+        .map(|name| json!({ "name": name, "schema": { "enum": ["Go", "Stop"] } }))
+        .collect()
+}
+
+/// An inspector that has just asked `app` for the history of `one`.
+fn asking() -> (Harness, u64) {
+    let mut h = Harness::new(InspectorState::new("app:1".into()));
+    h.send(InspectorAction::Start);
+    let id = call(&mut h, get("/features"));
+    answer(&mut h, id, features(&["one", "two/2"]));
+    let id = call(&mut h, get("/history/one"));
+    (h, id)
+}
+
+/// An inspector that shows actions 4 to 6, the last of them loaded.
+fn showing() -> Harness {
+    let (mut h, id) = asking();
+    let actions = [json!("Go"), json!({ "Add": 2 }), json!({ "Add": 3 })];
+    answer(&mut h, id, history(json!(10), 4, &actions));
+    settle(&mut h, 5, 6);
+    h
+}
+
+/// Answers the requests for the states after actions `before` and `after`
+/// with ten times those numbers.
+fn settle(h: &mut Harness, before: u64, after: u64) {
+    let calls = calls(h);
+    let expected = [before, after].map(|seq| Request::Get(format!("/replay/one?through={seq}")));
+    let requests: Vec<_> = calls.iter().map(|(_, request)| request.clone()).collect();
+    assert_eq!(requests, expected);
+    for ((id, _), seq) in calls.into_iter().zip([before, after]) {
+        answer(
+            h,
+            id,
+            json!({ "state": seq * 10, "matches_current": false }),
+        );
+    }
+}
+
+fn shown(h: &Harness) -> Option<(u64, Option<Value>, Option<Value>)> {
+    let moment = h.state.moment.clone()?;
+    Some((moment.entry.seq, moment.before, moment.after))
+}
+
+#[test]
+fn connecting_shows_the_first_feature_and_keeps_polling() {
+    let (mut h, id) = asking();
+    assert_eq!(h.state.link, Link::Online);
+    assert_eq!(h.state.feature.as_deref(), Some("one"));
+    assert_eq!(h.state.examples(), [json!("Go"), json!("Stop")]);
+
+    answer(&mut h, id, history(json!(0), 0, &[]));
+    let id = pause(&h);
+    assert_eq!(
+        h.take_effects(),
+        [InspectorEffect::Wait { id, delay: POLL }]
+    );
+    assert_eq!(h.state.moment, None);
+
+    h.send(InspectorAction::Elapsed { id });
+    call(&mut h, get("/history/one"));
+    h.send(InspectorAction::Elapsed { id });
+    assert!(h.take_effects().is_empty(), "a wait counts once");
+}
+
+#[test]
+fn the_newest_action_is_shown_once_both_states_are_there() {
+    let (mut h, id) = asking();
+    answer(
+        &mut h,
+        id,
+        history(json!(0), 4, &[json!("Go"), json!("Stop")]),
+    );
+
+    let calls = calls(&mut h);
+    let [(before, _), (after, _)] = calls[..] else {
+        panic!("{calls:?}")
+    };
+    answer(&mut h, after, json!({ "state": 2 }));
+    assert_eq!(shown(&h), None);
+    answer(&mut h, before, json!({ "state": 1 }));
+    assert_eq!(shown(&h), Some((5, Some(json!(1)), Some(json!(2)))));
+    assert_eq!(h.state.loading, None);
+}
+
+#[test]
+fn the_first_action_starts_from_the_base() {
+    let mut h = showing();
+    h.send(InspectorAction::Select(4));
+    let id = call(&mut h, get("/replay/one?through=4"));
+    assert_eq!(shown(&h).unwrap().0, 6, "the old one stays until then");
+
+    answer(&mut h, id, json!({ "state": 40 }));
+    assert_eq!(shown(&h), Some((4, Some(json!(10)), Some(json!(40)))));
+}
+
+#[test]
+fn late_answers_for_another_action_are_ignored() {
+    let mut h = showing();
+    h.send(InspectorAction::Select(5));
+    let late = calls(&mut h);
+    h.send(InspectorAction::Select(4));
+    let id = call(&mut h, get("/replay/one?through=4"));
+
+    for (late, _) in late {
+        answer(&mut h, late, json!({ "state": "late" }));
+    }
+    assert_eq!(shown(&h).unwrap().0, 6);
+    answer(&mut h, id, json!({ "state": 40 }));
+    assert_eq!(shown(&h), Some((4, Some(json!(10)), Some(json!(40)))));
+
+    h.send(InspectorAction::Select(99));
+    assert_eq!(h.state.selection, Selection::At(4), "no such action");
+}
+
+#[test]
+fn returning_to_the_shown_action_stops_loading_the_other() {
+    let mut h = showing();
+    h.send(InspectorAction::Select(5));
+    let late = calls(&mut h);
+    h.send(InspectorAction::Select(5));
+    assert!(h.take_effects().is_empty(), "it is loading already");
+
+    h.send(InspectorAction::Follow);
+    assert!(h.take_effects().is_empty(), "action 6 is still shown");
+    for (late, _) in late {
+        answer(&mut h, late, json!({ "state": "late" }));
+    }
+    assert_eq!(shown(&h), Some((6, Some(json!(50)), Some(json!(60)))));
+    assert_eq!(h.state.loading, None);
+}
+
+fn poll(h: &mut Harness, answered: Value) {
+    let id = pause(h);
+    h.take_effects();
+    h.send(InspectorAction::Elapsed { id });
+    let id = call(h, get("/history/one"));
+    answer(h, id, answered);
+}
+
+#[test]
+fn live_follows_new_actions_and_a_selection_stays() {
+    let actions = [json!("Go"), json!({ "Add": 2 }), json!({ "Add": 3 })];
+    let more = [&actions[..], &[json!("Stop")]].concat();
+
+    let mut h = showing();
+    poll(&mut h, history(json!(10), 4, &actions));
+    assert!(calls(&mut h).is_empty(), "nothing is new");
+    poll(&mut h, history(json!(10), 4, &more));
+    settle(&mut h, 6, 7);
+    assert_eq!(shown(&h).unwrap().0, 7);
+
+    let mut h = showing();
+    h.send(InspectorAction::Select(6));
+    poll(&mut h, history(json!(10), 4, &more));
+    assert!(calls(&mut h).is_empty());
+    assert_eq!(h.state.selected().unwrap().seq, 6);
+}
+
+#[test]
+fn an_action_that_was_coalesced_is_loaded_again() {
+    let mut h = showing();
+    let actions = [json!("Go"), json!({ "Add": 2 }), json!({ "Add": 9 })];
+    poll(&mut h, history(json!(10), 4, &actions));
+    settle(&mut h, 5, 6);
+
+    let moment = h.state.moment.as_ref().unwrap();
+    assert_eq!(moment.entry, entry(6, json!({ "Add": 9 })));
+}
+
+#[test]
+fn a_selection_that_is_gone_goes_back_to_live() {
+    let mut h = showing();
+    h.send(InspectorAction::Select(4));
+    poll(&mut h, history(json!(40), 5, &[json!("Go"), json!("Go")]));
+    assert_eq!(h.state.selection, Selection::Live, "dropped");
+
+    // After a restart, action 5 is another one.
+    let mut h = showing();
+    h.send(InspectorAction::Select(5));
+    poll(&mut h, history(json!(0), 0, &vec![json!("Go"); 6]));
+    assert_eq!(h.state.selection, Selection::Live, "restarted");
+
+    let mut h = showing();
+    h.send(InspectorAction::Select(5));
+    poll(&mut h, history(json!(0), 0, &vec![json!("Go"); 7]));
+    assert_eq!(h.state.selection, Selection::At(5));
+}
+
+#[test]
+fn a_state_that_cannot_be_replayed_says_why() {
+    let mut h = showing();
+    h.send(InspectorAction::Select(5));
+    let calls = calls(&mut h);
+    fail(&mut h, calls[0].0, Failure::Refused("dropped".into()));
+
+    let moment = h.state.moment.clone().unwrap();
+    assert_eq!((moment.entry.seq, moment.before), (5, None));
+    assert_eq!(moment.error.as_deref(), Some("dropped"));
+    assert_eq!(h.state.link, Link::Online);
+
+    answer(&mut h, calls[1].0, json!({ "state": 1 }));
+    assert_eq!(h.state.moment.unwrap().after, None);
+}
+
+#[test]
+fn a_lost_app_keeps_its_history_and_is_tried_less_and_less_often() {
+    let mut h = showing();
+    let wait = pause(&h);
+    h.take_effects();
+    h.send(InspectorAction::Elapsed { id: wait });
+    let mut id = call(&mut h, get("/history/one"));
+
+    for millis in [500, 1000, 2000, 4000, 8000, 8000] {
+        fail(&mut h, id, Failure::Unreachable("refused".into()));
+        let retry = Duration::from_millis(millis);
+        let error = "refused".to_owned();
+        assert_eq!(h.state.link, Link::Offline { error, retry });
+        let wait = pause(&h);
+        assert_eq!(h.state.pending.len(), 1);
+        assert_eq!(
+            h.take_effects(),
+            [InspectorEffect::Wait {
+                id: wait,
+                delay: retry
+            }]
+        );
+        h.send(InspectorAction::Elapsed { id: wait });
+        id = call(&mut h, get("/features"));
+    }
+    assert_eq!(shown(&h).unwrap().0, 6);
+
+    answer(&mut h, id, features(&["one"]));
+    assert_eq!((&h.state.link, h.state.failures), (&Link::Online, 0));
+    assert_eq!(shown(&h).unwrap().0, 6);
+    call(&mut h, get("/history/one"));
+}
+
+#[test]
+fn retries_never_overflow() {
+    let mut h = Harness::new(InspectorState {
+        failures: u32::MAX,
+        ..InspectorState::new("app:1".into())
+    });
+    h.send(InspectorAction::Start);
+    let id = call(&mut h, get("/features"));
+    fail(&mut h, id, Failure::Refused("no".into()));
+    assert_eq!(h.state.failures, u32::MAX);
+    assert!(matches!(h.state.link, Link::Offline { retry, .. } if retry == MAX_RETRY));
+}
+
+#[test]
+fn a_request_without_an_answer_fails_in_time() {
+    let (mut h, id) = asking();
+    h.send(InspectorAction::Elapsed { id });
+    let Link::Offline { error, .. } = &h.state.link else {
+        panic!("{:?}", h.state.link)
+    };
+    assert_eq!(error, "no answer in 5 seconds");
+
+    h.take_effects();
+    answer(&mut h, id, history(json!(0), 0, &[]));
+    assert_eq!(h.state.timeline, None, "it is too late");
+    assert!(h.take_effects().is_empty());
+}
+
+#[test]
+fn answers_of_another_kind_of_server_lose_the_app() {
+    let mut h = Harness::new(InspectorState::new("app:1".into()));
+    h.send(InspectorAction::Start);
+    let id = call(&mut h, get("/features"));
+    answer(&mut h, id, json!({ "hello": 1 }));
+    assert!(
+        matches!(&h.state.link, Link::Offline { error, .. } if error.starts_with("not a Silon"))
+    );
+
+    let (mut h, id) = asking();
+    answer(&mut h, id, json!([]));
+    assert!(
+        matches!(&h.state.link, Link::Offline { error, .. } if error.starts_with("cannot read"))
+    );
+}
+
+#[test]
+fn an_app_without_features_is_asked_again() {
+    let mut h = Harness::new(InspectorState::new("app:1".into()));
+    h.send(InspectorAction::Start);
+    let id = call(&mut h, get("/features"));
+    answer(&mut h, id, json!([]));
+    assert_eq!((&h.state.link, &h.state.feature), (&Link::Online, &None));
+    assert!(h.state.examples().is_empty());
+
+    let id = pause(&h);
+    h.send(InspectorAction::SendDraft)
+        .send(InspectorAction::Elapsed { id });
+    call(&mut h, get("/features"));
+}
+
+#[test]
+fn another_feature_starts_over_and_ignores_the_first() {
+    let mut h = showing();
+    h.send(InspectorAction::Draft("1".into()));
+    h.send(InspectorAction::Select(5));
+    let late = calls(&mut h);
+    h.send(InspectorAction::SendDraft);
+    let dispatched = calls(&mut h)[0].0;
+
+    h.send(InspectorAction::SelectFeature("two/2".into()));
+    let id = call(&mut h, get("/history/two%2F2"));
+    assert_eq!((&h.state.timeline, shown(&h)), (&None, None));
+    assert_eq!((h.state.draft.as_str(), &h.state.notice), ("", &None));
+    assert_eq!(h.state.selection, Selection::Live);
+    assert_eq!(h.state.pending.keys().collect::<Vec<_>>(), [&id]);
+    for (late, _) in late {
+        answer(&mut h, late, json!({ "state": "late" }));
+    }
+    answer(&mut h, dispatched, json!(1));
+    assert_eq!((shown(&h), &h.state.notice), (None, &None));
+
+    h.take_effects();
+    h.send(InspectorAction::SelectFeature("two/2".into()))
+        .send(InspectorAction::SelectFeature("three".into()));
+    assert!(h.take_effects().is_empty(), "shown already, and unknown");
+    assert_eq!(h.state.feature.as_deref(), Some("two/2"));
+}
+
+#[test]
+fn switching_the_feature_of_a_lost_app_leaves_the_retry_alone() {
+    let (mut h, id) = asking();
+    fail(&mut h, id, Failure::Unreachable("refused".into()));
+    let wait = pause(&h);
+    h.take_effects();
+
+    h.send(InspectorAction::SelectFeature("two/2".into()));
+    assert!(h.take_effects().is_empty());
+    assert_eq!(pause(&h), wait);
+}
+
+#[test]
+fn a_reconnected_app_without_the_feature_shows_its_first() {
+    let mut h = showing();
+    let wait = pause(&h);
+    h.take_effects();
+    h.send(InspectorAction::Elapsed { id: wait });
+    let id = call(&mut h, get("/history/one"));
+    fail(&mut h, id, Failure::Refused("unknown feature `one`".into()));
+    let wait = pause(&h);
+    h.take_effects();
+    h.send(InspectorAction::Elapsed { id: wait });
+    let id = call(&mut h, get("/features"));
+    answer(&mut h, id, features(&["other"]));
+
+    assert_eq!(h.state.feature.as_deref(), Some("other"));
+    assert_eq!((&h.state.timeline, shown(&h)), (&None, None));
+    call(&mut h, get("/history/other"));
+}
+
+fn visible(h: &Harness) -> Vec<u64> {
+    h.state.visible().iter().map(|entry| entry.seq).collect()
+}
+
+#[test]
+fn the_filter_takes_and_leaves_out_words_of_the_name() {
+    let mut h = showing();
+    for (filter, expected) in [
+        ("", vec![4, 5, 6]),
+        ("  ", vec![4, 5, 6]),
+        ("ADD", vec![5, 6]),
+        ("-add", vec![4]),
+        ("-", vec![4, 5, 6]),
+        ("a d", vec![5, 6]),
+        ("a -d", vec![]),
+        ("3", vec![]),
+    ] {
+        h.send(InspectorAction::Filter(filter.into()));
+        assert_eq!(visible(&h), expected, "{filter:?}");
+    }
+}
+
+#[test]
+fn steps_move_through_the_listed_actions_and_stop_at_the_ends() {
+    let mut h = showing();
+    let mut step = |by, expected| {
+        h.send(InspectorAction::Step(by));
+        assert_eq!(h.state.selection, Selection::At(expected));
+    };
+    step(-1, 5);
+    step(-9, 4);
+    step(1, 5);
+    step(i32::MAX, 6);
+    step(i32::MIN, 4);
+
+    // From a hidden action, to its nearest listed neighbours.
+    h.send(InspectorAction::Filter("add".into()))
+        .send(InspectorAction::Select(4))
+        .send(InspectorAction::Step(1));
+    assert_eq!(h.state.selection, Selection::At(5));
+    h.send(InspectorAction::Filter("go".into()))
+        .send(InspectorAction::Select(6))
+        .send(InspectorAction::Step(-1));
+    assert_eq!(h.state.selection, Selection::At(4));
+    h.send(InspectorAction::Filter("nothing".into()))
+        .send(InspectorAction::Step(-1));
+    assert_eq!(h.state.selection, Selection::At(4));
+}
+
+#[test]
+fn a_draft_is_sent_and_the_history_is_read_at_once() {
+    let mut h = showing();
+    h.send(InspectorAction::Draft(r#"{"Add": 1}"#.into()))
+        .send(InspectorAction::SendDraft);
+    let request = Request::Post("/dispatch/one".into(), json!({ "Add": 1 }));
+    let id = call(&mut h, request);
+
+    let waiting = pause(&h);
+    answer(&mut h, id, json!(1));
+    call(&mut h, get("/history/one"));
+    assert!(!h.state.pending.contains_key(&waiting));
+    let notice = h.state.notice.clone().unwrap();
+    assert_eq!((notice.text.as_str(), notice.failed), ("Sent.", false));
+
+    h.send(InspectorAction::Select(4));
+    assert_eq!(h.state.notice, None);
+}
+
+#[test]
+fn a_bad_draft_says_why() {
+    let mut h = showing();
+    h.send(InspectorAction::Draft("{".into()))
+        .send(InspectorAction::SendDraft);
+    assert!(calls(&mut h).is_empty());
+    let notice = h.state.notice.clone().unwrap();
+    assert!(notice.failed && notice.text.starts_with("not valid JSON"));
+
+    h.send(InspectorAction::Draft("1".into()));
+    assert_eq!(h.state.notice, None);
+    h.send(InspectorAction::SendDraft);
+    let id = calls(&mut h)[0].0;
+    fail(&mut h, id, Failure::Refused("invalid action".into()));
+    let notice = h.state.notice.clone().unwrap();
+    assert_eq!(
+        (notice.text.as_str(), notice.failed),
+        ("invalid action", true)
+    );
+    assert_eq!(h.state.link, Link::Online);
+}
+
+#[test]
+fn the_shown_action_can_be_edited() {
+    let mut h = showing();
+    h.send(InspectorAction::EditMoment);
+    assert_eq!(h.state.draft, r#"{"Add":3}"#);
+
+    let (mut h, _) = asking();
+    h.send(InspectorAction::EditMoment);
+    assert_eq!(h.state.draft, "");
+}
+
+#[test]
+fn the_copied_test_ends_at_the_shown_action() {
+    let mut h = showing();
+    h.send(InspectorAction::Select(5));
+    settle(&mut h, 4, 5);
+    h.send(InspectorAction::CopyTest);
+
+    let actions = [entry(4, json!("Go")), entry(5, json!({ "Add": 2 }))];
+    let source = export::test_source("one", &json!(10), &actions, &json!(50));
+    assert_eq!(h.take_effects(), [InspectorEffect::Copy(source)]);
+    assert!(!h.state.notice.as_ref().unwrap().failed);
+
+    let (mut h, _) = asking();
+    h.send(InspectorAction::CopyTest);
+    assert!(h.take_effects().is_empty());
+    assert!(h.state.notice.unwrap().failed);
+}
+
+#[test]
+fn actions_have_names_and_payloads() {
+    let parts = |action: Value| {
+        let name = action_name(&action).to_owned();
+        (name, action_payload(&action).cloned())
+    };
+    assert_eq!(parts(json!("Go")), ("Go".into(), None));
+    assert_eq!(parts(json!({ "Add": 2 })), ("Add".into(), Some(json!(2))));
+    let other = json!({ "a": 1, "b": 2 });
+    assert_eq!(parts(other.clone()), ("(action)".into(), Some(other)));
+}
+
+#[test]
+fn previews_are_cut_between_characters() {
+    assert_eq!(preview(&json!([1, 2]), 5), "[1,2]");
+    assert_eq!(preview(&json!([1, 2]), 4), "[1,2…");
+    assert_eq!(preview(&json!("日本"), 8), "\"日本\"");
+    assert_eq!(preview(&json!("日本"), 6), "\"日…");
+    assert_eq!(preview(&json!(1), 0), "…");
+}
