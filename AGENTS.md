@@ -18,9 +18,10 @@ silon-core (NO gpui, NO tokio, NO IO)
 ```
 
 ### Application Crate Split Rule
-Every application built with Silon (including `examples/*`) MUST be split into two crates:
+Every application built with Silon (including `examples/*`) MUST be split into two crates, or three when it has an engine:
 1. `<app>-core`: Depends ONLY on `silon-core` (and pure domain crates). **MUST NOT depend on `gpui` or `silon-gpui`.**
 2. `<app>-app`: Depends on `<app>-core`, `silon-gpui`, and `silon-ui`. Contains `FeatureView` implementations, `EffectRunner` or `AppEffectRunner` implementations, and the `main()` entry point.
+3. `<app>-engine`, only for an engine that needs a native library or is `!Send`: a sans-IO wrapper that depends on `<app>-core` and that library. **MUST NOT depend on `gpui`, `silon-gpui` or `tokio`.** CI runs mutation tests on it.
 
 ---
 
@@ -46,7 +47,7 @@ All application logic MUST follow the unidirectional data flow: `Action -> updat
 - Long-lived streams (sockets, file watchers, intervals) MUST be opened in `EffectRunner::subscribe`, never kept in `State` or spawned from `run`.
 - To write to an open stream (keys to a terminal, frames to a socket), open a `silon_core::Mailbox` in `subscribe` under the subscription value and `post` to it from `run` by the same value. Post in `run` itself, not in the future it returns, so messages keep dispatch order. The store opens subscriptions before it runs effects, so an update may open a stream and post to it at once (e.g., a new session and its size).
 - Protocol logic (framing, parsing, handshakes) MUST be a `silon_core::Protocol` in `<app>-core`, tested by feeding it bytes and reading the `Exchange`. The runner only connects and hands the connection to `silon_core::converse`.
-- An engine that needs a native library or is `!Send` (e.g., libghostty-vt) stays in `<app>-app` behind a sans-IO wrapper tested with bytes, and runs on a thread its subscription owns. The thread only moves bytes between the engine, the IO and the mailbox.
+- An engine that needs a native library or is `!Send` (e.g., libghostty-vt) lives in `<app>-engine` behind a sans-IO wrapper tested with bytes. `<app>-app` runs it on a thread its subscription owns. The thread only moves bytes between the engine, the IO and the mailbox.
 - A runner with an effect that needs GPUI's `App` (clipboard, opening a URL) MUST implement `silon_gpui::AppEffectRunner` instead of `EffectRunner` and handle every effect in one `match` without a wildcard arm. Its `run` is called on the main thread: keep it short and do IO in the future it returns.
 - Waiting (retry delays, timeouts) MUST be an `Effect` whose completion is an `Action`. A runner MUST NOT sleep on its own, so the state always shows what it waits for.
 - `Store<F, R>` is the sole owner of `cx.spawn()` and `cx.notify()`. Application code **MUST NOT** call `cx.notify()` manually.

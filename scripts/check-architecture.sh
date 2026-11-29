@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checks the boundaries from AGENTS.md: pure crates link neither gpui nor
-# tokio, silon-introspect links no gpui, silon-gpui without `introspect` links
+# Checks the boundaries from AGENTS.md: pure crates and engines link neither
+# gpui nor tokio, silon-introspect links no gpui, silon-gpui without `introspect` links
 # neither silon-introspect nor axum, silon-ui links no silon-introspect,
 # silon-mcp links neither gpui nor other Silon crates (it only speaks HTTP),
 # an app built without the `introspect` feature links no axum, no app links
@@ -31,6 +31,7 @@ forbid counter-core 'gpui|tokio' --all-features
 forbid todo-core 'gpui|tokio' --all-features
 forbid herdboard-core 'gpui|tokio' --all-features
 forbid terminal-core 'gpui|tokio' --all-features
+forbid terminal-engine 'gpui|tokio' --all-features
 forbid silon-introspect 'gpui' --all-features
 forbid silon-gpui 'silon-introspect|axum'
 forbid silon-ui 'silon-introspect' --all-features
