@@ -95,6 +95,14 @@ pub trait Feature: 'static {
     fn subscriptions(_state: &Self::State) -> Vec<Self::Subscription> {
         Vec::new()
     }
+
+    /// Names what `action` overwrites, so that a run of actions with the
+    /// same key takes one history entry, the last one. For frequent actions
+    /// such as screen updates. Applying two such actions in a row must give
+    /// the same state as applying only the second.
+    fn coalesce_key(_action: &Self::Action) -> Option<String> {
+        None
+    }
 }
 
 /// Executes the effects of a [`Feature`], optionally yielding a follow-up
@@ -127,7 +135,25 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::Command;
+    use super::{Command, Feature};
+
+    struct Nothing;
+
+    impl Feature for Nothing {
+        type State = ();
+        type Action = ();
+        type Effect = ();
+        type Subscription = ();
+
+        fn update((): &mut (), (): ()) -> Command<()> {
+            Command::none()
+        }
+    }
+
+    #[test]
+    fn actions_do_not_coalesce_unless_the_feature_says_so() {
+        assert_eq!(Nothing::coalesce_key(&()), None);
+    }
 
     #[test]
     fn into_effects_flattens_nested_batches_in_order() {

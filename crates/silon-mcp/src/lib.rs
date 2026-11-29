@@ -20,7 +20,7 @@ const INSTRUCTIONS: &str = "Reads and drives a running Silon app. Call list_feat
 first: it names each feature and gives the JSON Schema of its actions. dispatch_action \
 returns the state right after the action; effects such as timers finish later, so read \
 get_state again to see their results. get_history lists the recent actions (up to 256) \
-in order, and replay recomputes the state from them without changing the app.";
+in order, with only the last of a run that overwrite each other, such as screen updates, and replay recomputes the state from them without changing the app.";
 
 #[derive(Clone)]
 pub struct SilonMcp {
