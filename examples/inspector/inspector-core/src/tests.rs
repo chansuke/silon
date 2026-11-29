@@ -261,11 +261,61 @@ fn a_selection_that_is_gone_goes_back_to_live() {
     h.send(InspectorAction::Select(5));
     poll(&mut h, history(json!(0), 0, &vec![json!("Go"); 6]));
     assert_eq!(h.state.selection, Selection::Live, "restarted");
+}
 
+#[test]
+fn a_restarted_app_starts_over_however_much_it_has_recorded() {
+    let go = |count| vec![json!("Go"); count];
+    let restarts = [
+        history(json!(0), 0, &[]),
+        history(json!(0), 0, &go(6)),
+        // As many or more, but action 5 is not the one it was.
+        history(json!(0), 0, &go(7)),
+        history(json!(0), 0, &go(20)),
+    ];
+    for restarted in restarts {
+        let mut h = showing();
+        h.send(InspectorAction::Select(6));
+        poll(&mut h, restarted);
+        assert_eq!(h.state.selection, Selection::Live);
+        assert_eq!(shown(&h), None, "it is from before the restart");
+    }
+
+    // Only the newest action can change, when others coalesce into it.
+    let actions = [json!("Go"), json!({ "Add": 2 }), json!({ "Add": 9 })];
     let mut h = showing();
-    h.send(InspectorAction::Select(5));
-    poll(&mut h, history(json!(0), 0, &vec![json!("Go"); 7]));
-    assert_eq!(h.state.selection, Selection::At(5));
+    h.send(InspectorAction::Select(6));
+    poll(&mut h, history(json!(10), 4, &actions));
+    assert_eq!(h.state.selection, Selection::At(6));
+    assert_eq!(shown(&h).unwrap().0, 6);
+}
+
+#[test]
+fn the_last_action_loaded_from_a_lost_app_stays_and_can_be_copied() {
+    let mut h = showing();
+    let wait = pause(&h);
+    h.take_effects();
+    h.send(InspectorAction::Elapsed { id: wait });
+    let id = call(&mut h, get("/history/one"));
+    fail(&mut h, id, Failure::Unreachable("refused".into()));
+    h.take_effects();
+
+    for action in [InspectorAction::Select(4), InspectorAction::Step(-1)] {
+        h.send(action);
+        assert!(h.take_effects().is_empty(), "nobody would answer");
+        assert_eq!(h.state.selection, Selection::Live);
+        assert_eq!(shown(&h), Some((6, Some(json!(50)), Some(json!(60)))));
+        let notice = h.state.notice.clone().unwrap();
+        assert!(notice.failed && notice.text.contains("offline"));
+    }
+    // Choosing the action that is shown is fine.
+    h.send(InspectorAction::Select(6));
+    assert_eq!(h.state.selection, Selection::At(6));
+    assert_eq!(h.state.notice, None);
+
+    h.send(InspectorAction::CopyTest);
+    let effects = h.take_effects();
+    assert!(matches!(&effects[..], [InspectorEffect::Copy(test)] if test.contains("Add")));
 }
 
 #[test]

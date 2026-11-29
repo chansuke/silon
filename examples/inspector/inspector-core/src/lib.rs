@@ -47,6 +47,18 @@ impl Timeline {
     fn recorded(&self) -> u64 {
         self.dropped + self.entries.len() as u64
     }
+
+    /// Whether `newer` is this history some time later, not that of an app
+    /// that has restarted since. Recorded actions never change, except for
+    /// the newest, which others can coalesce into.
+    fn continues_in(&self, newer: &Self) -> bool {
+        let settled = self.entries.split_last().map_or(&[][..], |(_, rest)| rest);
+        let same = |old: &Entry| {
+            let new = newer.entries.iter().find(|new| new.seq == old.seq);
+            new.is_none_or(|new| new == old)
+        };
+        newer.recorded() >= self.recorded() && settled.iter().all(same)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -398,13 +410,14 @@ impl InspectorState {
             Ok(timeline) => timeline,
             Err(err) => return self.lose(format!("cannot read the history: {err}")),
         };
-        // Fewer actions than before means that the app has restarted, so
-        // the same number now stands for another action.
-        let restarted = self
-            .timeline
-            .as_ref()
-            .is_some_and(|old| timeline.recorded() < old.recorded());
+        let old = self.timeline.as_ref();
+        let restarted = old.is_some_and(|old| !old.continues_in(&timeline));
         self.timeline = Some(timeline);
+        if restarted {
+            self.moment = None;
+            self.loading = None;
+            self.forget(&[Purpose::Before, Purpose::After]);
+        }
         if restarted || self.selected().is_none() {
             self.selection = Selection::Live;
         }
@@ -471,8 +484,16 @@ impl InspectorState {
         }
     }
 
+    /// Selects and loads an action. While the app is offline only the one
+    /// that is shown can be, and it must not be lost for another.
     fn select(&mut self, selection: Selection) -> InspectorCommand {
-        self.selection = selection;
+        let previous = std::mem::replace(&mut self.selection, selection);
+        let shown = self.moment.as_ref().map(|moment| &moment.entry);
+        if self.link != Link::Online && self.selected() != shown {
+            self.selection = previous;
+            self.report(Err("The app is offline, so this cannot be loaded.".into()));
+            return Command::none();
+        }
         self.notice = None;
         self.load()
     }
