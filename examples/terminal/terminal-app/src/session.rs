@@ -16,8 +16,8 @@ use futures::Stream;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use silon_core::{BoxStream, Mailbox};
 use terminal_core::{Input, MouseKind, Pty as PtyKey, TermAction};
+use terminal_engine::{Engine, Report};
 
-use crate::engine::{Engine, Report};
 use crate::pty::Pty;
 
 /// What wakes the session thread.
@@ -118,7 +118,7 @@ struct Running {
     engine: Engine,
 }
 
-fn io_error(err: ghostty_vt::Error) -> io::Error {
+fn io_error(err: terminal_engine::Error) -> io::Error {
     io::Error::other(err.to_string())
 }
 

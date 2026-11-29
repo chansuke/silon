@@ -23,6 +23,7 @@ silon-gpui.workspace = true
 silon-introspect = { workspace = true, optional = true }
 silon-ui.workspace = true
 terminal-core.workspace = true
+terminal-engine.workspace = true
 
 [dev-dependencies]
 smol.workspace = true

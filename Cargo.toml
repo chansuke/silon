@@ -13,6 +13,7 @@ members = [
     "examples/herdboard/herdboard-core",
     "examples/herdboard/herdboard-app",
     "examples/terminal/terminal-core",
+    "examples/terminal/terminal-engine",
     "examples/terminal/terminal-app",
 ]
 
@@ -35,6 +36,7 @@ counter-core = { path = "examples/counter/counter-core" }
 todo-core = { path = "examples/todo/todo-core" }
 herdboard-core = { path = "examples/herdboard/herdboard-core" }
 terminal-core = { path = "examples/terminal/terminal-core" }
+terminal-engine = { path = "examples/terminal/terminal-engine" }
 
 gpui = "0.2.2"
 # 0.5.1 is the last release built on crates.io gpui 0.2; 0.6+ uses the gpui-pre fork.

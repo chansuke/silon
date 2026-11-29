@@ -87,7 +87,7 @@ impl Engine {
     /// scroll mode; returns the bytes to send them.
     pub fn scroll(&mut self, lines: i32) -> Result<Vec<u8>, Error> {
         if self.terminal.active_screen()? == ScreenKind::Alternate {
-            let name = if lines < 0 { "up" } else { "down" };
+            let name = if lines.is_negative() { "up" } else { "down" };
             let arrow = Key {
                 key: name.into(),
                 ..Key::default()
@@ -129,20 +129,11 @@ impl Engine {
             .set_action(Action::Press)
             .set_key(code)
             .set_mods(mods)
-            .set_consumed_mods(if text.is_some() && key.shift {
-                Mods::SHIFT
-            } else {
-                Mods::empty()
-            })
-            .set_utf8(text);
-        if let Some(c) = key
-            .key
-            .chars()
-            .next()
-            .filter(|_| key.key.chars().count() == 1)
-        {
-            self.event.set_unshifted_codepoint(c);
-        }
+            // Counts only when there is text and Shift is held.
+            .set_consumed_mods(Mods::SHIFT)
+            .set_utf8(text)
+            // The event still holds the last key's, so always set it.
+            .set_unshifted_codepoint(code_point(&key.key));
         self.keys.set_options_from_terminal(&self.terminal);
         let mut bytes = Vec::new();
         self.keys.encode_to_vec(&self.event, &mut bytes)?;
@@ -304,6 +295,17 @@ impl Engine {
             scrolled_back: !self.terminal.is_viewport_active()?,
             hover: self.terminal.mode(Mode::ANY_MOUSE)?,
         })
+    }
+}
+
+/// The character a key named the way GPUI names it types without
+/// modifiers, or NUL, which stands for none.
+fn code_point(name: &str) -> char {
+    let mut chars = name.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => c,
+        _ if name == "space" => ' ',
+        _ => '\0',
     }
 }
 

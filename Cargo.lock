@@ -6454,6 +6454,7 @@ dependencies = [
  "silon-ui",
  "smol",
  "terminal-core",
+ "terminal-engine",
 ]
 
 [[package]]
@@ -6463,6 +6464,14 @@ dependencies = [
  "schemars",
  "serde",
  "silon-core",
+]
+
+[[package]]
+name = "terminal-engine"
+version = "0.1.0"
+dependencies = [
+ "ghostty-vt",
+ "terminal-core",
 ]
 
 [[package]]
