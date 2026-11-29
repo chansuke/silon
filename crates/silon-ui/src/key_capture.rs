@@ -7,7 +7,7 @@ use gpui::{
 };
 use silon_gpui::Dispatcher;
 
-use crate::{Space, Theme};
+use crate::{Caret, Space, Theme};
 
 /// One key press, as plain data a view can turn into an action.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -87,6 +87,7 @@ pub struct KeyCapture {
     on_text: Option<Dispatcher<String>>,
     on_paste: Option<Dispatcher<String>>,
     on_copy: Option<Dispatcher<()>>,
+    caret: Option<Caret>,
     autofocus: bool,
     grow: bool,
     children: Vec<AnyElement>,
@@ -100,6 +101,7 @@ impl KeyCapture {
             on_text: None,
             on_paste: None,
             on_copy: None,
+            caret: None,
             autofocus: false,
             grow: false,
             children: Vec::new(),
@@ -132,6 +134,13 @@ impl KeyCapture {
     /// to copy is the view's to decide.
     pub fn on_copy(mut self, dispatcher: Dispatcher<()>) -> Self {
         self.on_copy = Some(dispatcher);
+        self
+    }
+
+    /// Opens the input method's candidates at `caret`, which a child sets,
+    /// instead of at the area's top left.
+    pub fn caret(mut self, caret: &Caret) -> Self {
+        self.caret = Some(caret.clone());
         self
     }
 
@@ -186,6 +195,26 @@ struct CaptureState {
     focus: FocusHandle,
     composition: Composition,
     on_text: Option<Dispatcher<String>>,
+    caret: Option<Caret>,
+    /// Where the platform was last told the caret is.
+    told: Option<Bounds<Pixels>>,
+}
+
+impl CaptureState {
+    /// Where candidates open: at the caret, or at the top left of `area`
+    /// when no caret is drawn.
+    fn caret_in(&self, area: Bounds<Pixels>) -> Bounds<Pixels> {
+        self.caret
+            .as_ref()
+            .and_then(Caret::bounds)
+            .unwrap_or_else(|| Bounds::new(area.origin, gpui::size(px(1.), px(24.))))
+    }
+
+    /// Whether the caret has moved since this was last asked.
+    fn caret_moved(&mut self, area: Bounds<Pixels>) -> bool {
+        let now = Some(self.caret_in(area));
+        std::mem::replace(&mut self.told, now) != now
+    }
 }
 
 impl EntityInputHandler for CaptureState {
@@ -265,12 +294,7 @@ impl EntityInputHandler for CaptureState {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        // Candidates open under the area's top edge; the area does not know
-        // where its content draws a caret.
-        Some(Bounds::new(
-            element_bounds.origin,
-            gpui::size(px(1.), px(24.)),
-        ))
+        Some(self.caret_in(element_bounds))
     }
 
     fn character_index_for_point(
@@ -289,10 +313,16 @@ impl RenderOnce for KeyCapture {
             focus: cx.focus_handle(),
             composition: Composition::default(),
             on_text: None,
+            caret: None,
+            told: None,
         });
         let takes_text = self.on_text.is_some();
         let on_text = self.on_text;
-        state.update(cx, |state, _| state.on_text = on_text);
+        let caret = self.caret;
+        state.update(cx, |state, _| {
+            state.on_text = on_text;
+            state.caret = caret;
+        });
         let (focus, marked) = {
             let state = state.read(cx);
             (state.focus.clone(), state.composition.marked.clone())
@@ -317,6 +347,13 @@ impl RenderOnce for KeyCapture {
             canvas(
                 |_, _, _| {},
                 move |bounds, (), window, cx| {
+                    // The platform asks for the caret only when told that
+                    // it moved.
+                    if input_focus.is_focused(window)
+                        && state.update(cx, |state, _| state.caret_moved(bounds))
+                    {
+                        window.invalidate_character_coordinates();
+                    }
                     window.handle_input(&input_focus, ElementInputHandler::new(bounds, state), cx);
                 },
             )
@@ -383,6 +420,34 @@ impl RenderOnce for KeyCapture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn candidates_open_at_the_caret_or_else_at_the_top_left(cx: &mut gpui::TestAppContext) {
+        let bounds = |x: f32, y: f32, w: f32, h: f32| {
+            Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(w), px(h)))
+        };
+        let area = bounds(5., 6., 400., 300.);
+        let caret = Caret::default();
+        let mut state = cx.update(|cx| CaptureState {
+            focus: cx.focus_handle(),
+            composition: Composition::default(),
+            on_text: None,
+            caret: Some(caret.clone()),
+            told: None,
+        });
+
+        assert_eq!(state.caret_in(area), bounds(5., 6., 1., 24.));
+        assert!(state.caret_moved(area));
+        assert!(!state.caret_moved(area));
+
+        caret.set(bounds(50., 60., 1., 18.));
+        assert_eq!(state.caret_in(area), bounds(50., 60., 1., 18.));
+        assert!(state.caret_moved(area));
+        assert!(!state.caret_moved(area));
+
+        state.caret = None;
+        assert_eq!(state.caret_in(area), bounds(5., 6., 1., 24.));
+    }
 
     #[test]
     fn composing_then_committing_dispatches_only_the_commit() {

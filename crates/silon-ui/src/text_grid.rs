@@ -7,7 +7,7 @@ use gpui::{
 };
 use silon_gpui::Dispatcher;
 
-use crate::Theme;
+use crate::{Caret, Theme};
 
 mod mouse;
 
@@ -53,6 +53,7 @@ pub struct Span {
 pub struct TextGrid {
     lines: Vec<Vec<Span>>,
     cursor: Option<(usize, usize)>,
+    caret: Option<Caret>,
     fit: Option<Fit>,
     mouse: Option<(ElementId, bool, Dispatcher<GridMouse>)>,
     selection: Option<(GridPoint, GridPoint)>,
@@ -95,6 +96,7 @@ impl TextGrid {
         Self {
             lines,
             cursor: None,
+            caret: None,
             fit: None,
             mouse: None,
             selection: None,
@@ -126,6 +128,12 @@ impl TextGrid {
     /// layout, instead of reading the window while it renders.
     pub fn fit(mut self, current: GridSize, on_fit: Dispatcher<GridSize>) -> Self {
         self.fit = Some(Fit { current, on_fit });
+        self
+    }
+
+    /// Tells `caret` where the cursor is drawn.
+    pub fn caret(mut self, caret: &Caret) -> Self {
+        self.caret = Some(caret.clone());
         self
     }
 
@@ -332,6 +340,18 @@ impl RenderOnce for TextGrid {
                 on_mouse,
             }
         });
+        // Comes after the lines, so that they are laid out by then.
+        let caret = self.caret.zip(self.cursor).and_then(|(caret, (row, col))| {
+            let (text, content) = lines.get(row)?;
+            let (index, _) = content.char_indices().nth(col)?;
+            let layout = text.layout().clone();
+            let place = move |_, _: &mut Window, _: &mut App| {
+                if let Some(origin) = layout.position_for_index(index) {
+                    caret.set(Bounds::new(origin, gpui::size(px(1.), line_height)));
+                }
+            };
+            Some(canvas(place, |_, (), _, _| {}).absolute())
+        });
         div()
             .relative()
             .flex()
@@ -347,6 +367,7 @@ impl RenderOnce for TextGrid {
                     .into_iter()
                     .map(|(text, _)| div().h(line_height).whitespace_nowrap().child(text)),
             )
+            .children(caret)
     }
 }
 
@@ -464,6 +485,40 @@ mod tests {
             cells_in(bounds(800., 540.), gpui::size(px(0.), px(0.))),
             (800, 540)
         );
+    }
+
+    #[gpui::test]
+    fn the_caret_is_where_the_cursor_is_drawn(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        let mut caret_at = |cursor: Option<(usize, usize)>| {
+            let caret = Caret::default();
+            let mut grid = TextGrid::new(vec![vec![span("ab")], vec![span("日本")]]).caret(&caret);
+            if let Some((row, col)) = cursor {
+                grid = grid.cursor(row, col);
+            }
+            let space = gpui::size(px(400.), px(300.));
+            cx.draw(gpui::point(px(10.), px(20.)), space, |_, _| {
+                div().child(grid)
+            });
+            caret.bounds()
+        };
+        // Rows are 18px high, and the test font advances 8.4px.
+        let at = |x: f32, y: f32| {
+            let origin = gpui::point(px(x), px(y));
+            Some(Bounds::new(origin, gpui::size(px(1.), px(18.))))
+        };
+
+        assert_eq!(caret_at(Some((0, 0))), at(10., 20.));
+        assert_eq!(caret_at(Some((1, 1))).map(|b| b.origin.y), Some(px(38.)));
+        assert!(caret_at(Some((1, 1))).unwrap().left() > px(10.));
+        // Past the end of the line, where the cursor pads it.
+        let past_end = caret_at(Some((0, 4))).unwrap();
+        assert!(
+            (f32::from(past_end.left()) - 43.6).abs() < 0.1,
+            "{past_end:?}"
+        );
+        assert_eq!(caret_at(Some((2, 0))), None);
+        assert_eq!(caret_at(None), None);
     }
 
     #[test]

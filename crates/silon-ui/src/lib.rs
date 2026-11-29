@@ -8,6 +8,7 @@
 
 mod badge;
 mod button;
+mod caret;
 mod checkbox;
 #[cfg(feature = "components")]
 pub mod components;
@@ -19,6 +20,7 @@ mod theme;
 
 pub use badge::Badge;
 pub use button::{Button, ButtonVariant};
+pub use caret::Caret;
 pub use checkbox::Checkbox;
 pub use key_capture::{KeyCapture, KeyPress};
 pub use layout::{Align, Flex, Justify, Panel, Row, Stack};
