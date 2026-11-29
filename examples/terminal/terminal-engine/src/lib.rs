@@ -87,7 +87,7 @@ impl Engine {
     /// scroll mode; returns the bytes to send them.
     pub fn scroll(&mut self, lines: i32) -> Result<Vec<u8>, Error> {
         if self.terminal.active_screen()? == ScreenKind::Alternate {
-            let name = if lines < 0 { "up" } else { "down" };
+            let name = if lines.is_negative() { "up" } else { "down" };
             let arrow = Key {
                 key: name.into(),
                 ..Key::default()
@@ -129,11 +129,8 @@ impl Engine {
             .set_action(Action::Press)
             .set_key(code)
             .set_mods(mods)
-            .set_consumed_mods(if text.is_some() && key.shift {
-                Mods::SHIFT
-            } else {
-                Mods::empty()
-            })
+            // Counts only when there is text and Shift is held.
+            .set_consumed_mods(Mods::SHIFT)
             .set_utf8(text)
             // The event still holds the last key's, so always set it.
             .set_unshifted_codepoint(code_point(&key.key));
