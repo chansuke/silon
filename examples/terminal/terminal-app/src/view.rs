@@ -29,7 +29,7 @@ impl FeatureView<Terminal> for TermView {
 }
 
 fn sidebar(state: &TermState, dispatcher: &Dispatcher<TermAction>) -> Panel {
-    Panel::new()
+    Panel::sidebar()
         .gap(Space::Sm)
         .child(
             Button::new("new", "New session")
@@ -41,6 +41,17 @@ fn sidebar(state: &TermState, dispatcher: &Dispatcher<TermAction>) -> Panel {
                 .sessions
                 .iter()
                 .map(|session| tab(session, state.active == Some(session.id), dispatcher)),
+        )
+        // Here rather than over the screen, whose size must not change.
+        .children(
+            state
+                .active_session()
+                .is_some_and(|session| session.screen.scrolled_back)
+                .then(|| {
+                    Text::new("Showing history. Type or press Shift+PageDown to return.")
+                        .size(TextSize::Caption)
+                        .tone(Tone::Accent)
+                }),
         )
 }
 
@@ -67,6 +78,7 @@ fn tab(session: &Session, active: bool, dispatcher: &Dispatcher<TermAction>) -> 
                     } else {
                         ButtonVariant::Ghost
                     })
+                    .grow()
                     .on_press(dispatcher, TermAction::Activate(session.id)),
                 )
                 .children(
@@ -192,14 +204,5 @@ fn screen(state: &TermState, dispatcher: &Dispatcher<TermAction>) -> KeyCapture 
         return capture
             .child(Text::new("No sessions. Start one with New session.").tone(Tone::Muted));
     }
-    let scrolled_back = state
-        .active_session()
-        .is_some_and(|session| session.screen.scrolled_back);
-    capture
-        .children(scrolled_back.then(|| {
-            Text::new("Showing history. Type or press Shift+PageDown to return.")
-                .size(TextSize::Caption)
-                .tone(Tone::Accent)
-        }))
-        .child(grid)
+    capture.child(grid)
 }

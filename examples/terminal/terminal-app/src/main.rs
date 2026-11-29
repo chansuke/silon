@@ -4,7 +4,9 @@ mod runner;
 mod session;
 mod view;
 
-use gpui::{App, Application, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{
+    App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
+};
 use silon_gpui::{FeatureRoot, Store};
 use terminal_core::{TermAction, TermState, Terminal};
 
@@ -35,6 +37,10 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Silon Terminal".into()),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
             |_, cx| cx.new(|cx| FeatureRoot::<_, _, TermView>::new(store, cx)),
