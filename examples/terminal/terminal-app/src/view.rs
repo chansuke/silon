@@ -1,8 +1,9 @@
 use gpui::{App, ElementId, IntoElement, ParentElement, Window};
 use silon_gpui::{Dispatcher, FeatureView};
 use silon_ui::{
-    Align, Badge, Button, ButtonVariant, GridButton, GridMouse, GridMouseKind, GridPoint, GridSize,
-    KeyCapture, KeyPress, Panel, Rgb, Row, Space, Span, Stack, Text, TextGrid, TextSize, Tone,
+    Align, Badge, Button, ButtonVariant, Caret, GridButton, GridMouse, GridMouseKind, GridPoint,
+    GridSize, KeyCapture, KeyPress, Panel, Rgb, Row, Space, Span, Stack, Text, TextGrid, TextSize,
+    Tone,
 };
 use terminal_core::{
     Key, Mouse, MouseButton, MouseKind, Point, Screen, Session, Size, TermAction, TermState,
@@ -155,12 +156,14 @@ fn mouse(mouse: GridMouse) -> TermAction {
 }
 
 fn screen(state: &TermState, dispatcher: &Dispatcher<TermAction>) -> KeyCapture {
+    let caret = Caret::default();
     let mut grid = TextGrid::new(
         state
             .active_session()
             .map(|session| lines(&session.screen))
             .unwrap_or_default(),
     )
+    .caret(&caret)
     .fit(
         (state.size.cols, state.size.rows),
         dispatcher.map(|(cols, rows): GridSize| TermAction::Resized(Size { cols, rows })),
@@ -180,6 +183,7 @@ fn screen(state: &TermState, dispatcher: &Dispatcher<TermAction>) -> KeyCapture 
         .grow()
         .autofocus()
         .on_key(dispatcher.map(key))
+        .caret(&caret)
         .on_text(dispatcher.map(TermAction::Text))
         .on_paste(dispatcher.map(TermAction::Paste))
         .on_copy(dispatcher.map(|()| TermAction::Copy));
