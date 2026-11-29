@@ -54,6 +54,8 @@ pub struct Theme {
     pub colors: Colors,
     /// Pixel sizes of [`Space::Xs`] through [`Space::Xxl`].
     pub space_scale: [Pixels; 6],
+    /// Width of [`Panel::sidebar`](crate::Panel::sidebar).
+    pub sidebar_width: Pixels,
     pub radius_sm: Pixels,
     pub radius_md: Pixels,
     pub text_caption: Pixels,
@@ -138,6 +140,7 @@ impl Theme {
         Self {
             colors,
             space_scale: [px(4.), px(8.), px(12.), px(16.), px(24.), px(32.)],
+            sidebar_width: px(260.),
             radius_sm: px(4.),
             radius_md: px(6.),
             text_caption: px(12.),
