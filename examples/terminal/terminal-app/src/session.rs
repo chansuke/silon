@@ -252,6 +252,20 @@ impl Session {
                 running.writer.write_all(&bytes)?;
                 return Ok(true);
             }
+            Input::SelectFrom(at) => {
+                running.engine.select_from(at).map_err(io_error)?;
+                return Ok(true);
+            }
+            Input::SelectTo(at) => {
+                running.engine.select_to(at).map_err(io_error)?;
+                return Ok(true);
+            }
+            Input::Copy => {
+                if let Some(text) = running.engine.selected_text().map_err(io_error)? {
+                    self.emit(TermAction::Copied(text));
+                }
+                return Ok(false);
+            }
         };
         running.writer.write_all(&bytes)?;
         // Typing returns the view to the latest output.

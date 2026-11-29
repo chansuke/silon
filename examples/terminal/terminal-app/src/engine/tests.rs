@@ -244,3 +244,146 @@ fn typed_text_goes_as_it_is_and_returns_to_the_bottom() {
     assert_eq!(e.text("日本語\n"), "日本語\n".as_bytes());
     assert!(!e.screen().unwrap().scrolled_back);
 }
+
+fn at(row: u16, col: u16) -> Point {
+    Point { row, col }
+}
+
+fn select(e: &mut Engine, from: Point, to: Point) {
+    e.select_from(from).unwrap();
+    e.select_to(to).unwrap();
+}
+
+#[test]
+fn a_selection_stays_on_its_text_when_output_scrolls_it() {
+    let mut e = engine(10, 3);
+    e.feed(b"one\r\ntwo\r\nthree");
+    select(&mut e, at(1, 0), at(2, 2));
+    assert_eq!(e.screen().unwrap().selection, Some((at(1, 0), at(2, 2))));
+
+    e.feed(b"\r\nfour");
+    assert_eq!(e.screen().unwrap().selection, Some((at(0, 0), at(1, 2))));
+
+    e.feed(b"\r\nfive");
+    let screen = e.screen().unwrap();
+    assert_eq!(screen.text(), ["three", "four", "five"]);
+    assert_eq!(screen.selection, Some((at(0, 0), at(0, 2))));
+
+    e.feed(b"\r\nsix");
+    assert_eq!(e.screen().unwrap().selection, None);
+    assert_eq!(e.selected_text().unwrap().as_deref(), Some("two\nth"));
+
+    e.scroll(-1).unwrap();
+    assert_eq!(e.screen().unwrap().selection, Some((at(0, 0), at(0, 2))));
+}
+
+#[test]
+fn a_drag_can_go_on_after_scrolling_and_end_before_it_started() {
+    let mut e = engine(10, 3);
+    lines_of(&mut e, 6);
+    e.select_from(at(0, 4)).unwrap();
+    e.scroll(-2).unwrap();
+    e.select_to(at(1, 5)).unwrap();
+
+    // The press was on "line 4", now below "line 2" to "line 4".
+    assert_eq!(e.screen().unwrap().selection, Some((at(1, 5), at(2, 4))));
+    assert_eq!(e.selected_text().unwrap().as_deref(), Some("3\nline"));
+
+    e.scroll(-2).unwrap();
+    assert_eq!(e.screen().unwrap().selection, None, "it is below the view");
+    e.scroll(1).unwrap();
+    let below = e.screen().unwrap().selection;
+    assert_eq!(below, Some((at(2, 5), at(2, 10))), "cut at the last row");
+}
+
+#[test]
+fn selected_wide_characters_count_as_one_column_each() {
+    let mut e = engine(10, 2);
+    e.feed("a日本語b".as_bytes());
+    select(&mut e, at(0, 1), at(0, 3));
+
+    assert_eq!(e.screen().unwrap().selection, Some((at(0, 1), at(0, 3))));
+    assert_eq!(e.selected_text().unwrap().as_deref(), Some("日本"));
+
+    select(&mut e, at(0, 4), at(0, 2));
+    assert_eq!(e.selected_text().unwrap().as_deref(), Some("本語"));
+}
+
+#[test]
+fn copied_text_joins_wrapped_lines_and_drops_trailing_blanks() {
+    let mut e = engine(4, 4);
+    e.feed(b"abcdef\r\ng");
+    select(&mut e, at(0, 1), at(9, 9));
+
+    assert_eq!(e.selected_text().unwrap().as_deref(), Some("bcdef\ng"));
+}
+
+#[test]
+fn a_selection_keeps_its_text_when_the_lines_rewrap() {
+    let mut e = engine(10, 4);
+    e.feed(b"abcdefgh\r\nnext");
+    select(&mut e, at(0, 2), at(0, 7));
+
+    e.resize(Size { cols: 4, rows: 4 }).unwrap();
+
+    assert_eq!(e.selected_text().unwrap().as_deref(), Some("cdefg"));
+    assert_eq!(e.screen().unwrap().selection, Some((at(0, 2), at(1, 3))));
+}
+
+#[test]
+fn a_selection_reaches_the_last_column() {
+    let mut e = engine(4, 2);
+    e.feed(b"abcd");
+    select(&mut e, at(0, 4), at(0, 2));
+
+    assert_eq!(e.screen().unwrap().selection, Some((at(0, 2), at(0, 4))));
+    assert_eq!(e.selected_text().unwrap().as_deref(), Some("cd"));
+
+    // The end of one row and the start of the next enclose no cell.
+    select(&mut e, at(0, 4), at(1, 0));
+    assert_eq!(e.selected_text().unwrap(), None);
+}
+
+#[test]
+fn a_click_selects_nothing_and_a_drag_needs_a_press() {
+    let mut e = engine(10, 1);
+    e.feed(b"ab");
+    e.select_to(at(0, 2)).unwrap();
+    assert_eq!(e.screen().unwrap().selection, None);
+
+    select(&mut e, at(0, 0), at(0, 2));
+    e.select_from(at(0, 1)).unwrap();
+    assert_eq!(e.screen().unwrap().selection, None);
+    assert_eq!(e.selected_text().unwrap(), None);
+}
+
+#[test]
+fn typing_drops_the_selection() {
+    let mut e = engine(10, 1);
+    e.feed(b"ab");
+    let drops: [fn(&mut Engine); 3] = [
+        |e| drop(e.key(&key("a", Some("a"))).unwrap()),
+        |e| drop(e.text("x")),
+        |e| drop(e.paste("y").unwrap()),
+    ];
+    for drop_it in drops {
+        select(&mut e, at(0, 0), at(0, 2));
+        assert!(e.screen().unwrap().selection.is_some());
+        drop_it(&mut e);
+        assert_eq!(e.screen().unwrap().selection, None);
+    }
+}
+
+#[test]
+fn a_selection_belongs_to_the_screen_it_was_made_on() {
+    let mut e = engine(10, 2);
+    e.feed(b"shell");
+    select(&mut e, at(0, 0), at(0, 5));
+
+    e.feed(b"\x1b[?1049h\x1b[Heditor");
+    assert_eq!(e.screen().unwrap().selection, None);
+    assert_eq!(e.selected_text().unwrap(), None);
+
+    e.select_to(at(0, 2)).unwrap();
+    assert_eq!(e.screen().unwrap().selection, None);
+}
