@@ -53,13 +53,36 @@ fn inverse_swaps_the_colors() {
 }
 
 #[test]
-fn a_wide_character_takes_one_column_and_the_cursor_follows() {
+fn wide_and_combined_characters_are_units_with_their_cells() {
     let mut e = engine(10, 1);
-    e.feed("日本x".as_bytes());
+    e.feed("a日本e\u{301}x".as_bytes());
     let screen = e.screen().unwrap();
 
-    assert_eq!(screen.text(), ["日本x"]);
-    assert_eq!(screen.cursor, Some((0, 3)));
+    let spans: Vec<(&str, Option<u8>)> = screen.lines[0]
+        .iter()
+        .map(|span| (span.text.as_str(), span.cells))
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            ("a", None),
+            ("日", Some(2)),
+            ("本", Some(2)),
+            ("e\u{301}", Some(1)),
+            ("x", None),
+        ]
+    );
+    assert_eq!(screen.cursor, Some((0, 7)));
+}
+
+#[test]
+fn a_wide_character_that_does_not_fit_starts_the_next_row() {
+    let mut e = engine(4, 2);
+    e.feed("abc日".as_bytes());
+    let screen = e.screen().unwrap();
+
+    assert_eq!(screen.text(), ["abc", "日"]);
+    assert_eq!(screen.cursor, Some((1, 2)));
 }
 
 #[test]
@@ -299,16 +322,17 @@ fn a_drag_can_go_on_after_scrolling_and_end_before_it_started() {
 }
 
 #[test]
-fn selected_wide_characters_count_as_one_column_each() {
+fn a_selection_takes_wide_characters_whole() {
     let mut e = engine(10, 2);
     e.feed("a日本語b".as_bytes());
-    select(&mut e, at(0, 1), at(0, 3));
-
-    assert_eq!(e.screen().unwrap().selection, Some((at(0, 1), at(0, 3))));
+    select(&mut e, at(0, 1), at(0, 5));
+    assert_eq!(e.screen().unwrap().selection, Some((at(0, 1), at(0, 5))));
     assert_eq!(e.selected_text().unwrap().as_deref(), Some("日本"));
 
-    select(&mut e, at(0, 4), at(0, 2));
-    assert_eq!(e.selected_text().unwrap().as_deref(), Some("本語"));
+    // From the middle of one to the middle of another, backwards.
+    select(&mut e, at(0, 6), at(0, 2));
+    assert_eq!(e.screen().unwrap().selection, Some((at(0, 1), at(0, 5))));
+    assert_eq!(e.selected_text().unwrap().as_deref(), Some("日本"));
 }
 
 #[test]
@@ -434,8 +458,7 @@ fn a_program_that_tracks_the_mouse_gets_its_buttons_drags_and_wheel() {
     let mut e = engine(20, 5);
     e.feed("日本x\x1b[?1002h\x1b[?1006h".as_bytes());
     let events = [
-        // The third character starts at the fifth cell.
-        mouse(MouseKind::Press(LEFT), 0, 2),
+        mouse(MouseKind::Press(LEFT), 0, 4),
         mouse(MouseKind::Move(Some(LEFT)), 1, 3),
         mouse(MouseKind::Release(LEFT), 1, 3),
         mouse(MouseKind::Move(None), 2, 2),

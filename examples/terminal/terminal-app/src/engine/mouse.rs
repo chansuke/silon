@@ -6,8 +6,6 @@ use ghostty_vt::mouse::{Action, Button, Encoder, EncoderSize, Event, Position};
 use ghostty_vt::terminal::Terminal;
 use terminal_core::{Mouse, MouseButton, MouseKind};
 
-use super::selection::cell_column;
-
 pub struct MouseReports {
     encoder: Encoder,
     event: Event,
@@ -71,7 +69,7 @@ impl MouseReports {
 
         let (cols, rows) = (terminal.cols()?, terminal.rows()?);
         let y = mouse.cell.row.min(rows - 1);
-        let x = cell_column(terminal, mouse.cell, cols)?.min(cols - 1);
+        let x = mouse.cell.col.min(cols - 1);
         let mut mods = Mods::empty();
         mods.set(Mods::SHIFT, mouse.shift);
         mods.set(Mods::ALT, mouse.alt);

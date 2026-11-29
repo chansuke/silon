@@ -148,6 +148,7 @@ impl<const ROW: bool> RenderOnce for Flex<ROW> {
 pub struct Panel {
     gap: Space,
     padding: Space,
+    sidebar: bool,
     children: Vec<AnyElement>,
 }
 
@@ -156,8 +157,17 @@ impl Panel {
         Self {
             gap: Space::Md,
             padding: Space::Lg,
+            sidebar: false,
             children: Vec::new(),
         }
+    }
+
+    /// A panel beside the main content. Its width is the theme's, whatever
+    /// it holds.
+    pub fn sidebar() -> Self {
+        let mut panel = Self::new();
+        panel.sidebar = true;
+        panel
     }
 
     pub fn gap(mut self, gap: Space) -> Self {
@@ -195,6 +205,44 @@ impl RenderOnce for Panel {
             .border_1()
             .border_color(theme.colors.border)
             .rounded(theme.radius_md)
+            .when(self.sidebar, |d| {
+                d.flex_none().w(theme.sidebar_width).overflow_hidden()
+            })
             .children(self.children)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui::{Styled, TestAppContext, canvas, point, px, size};
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_sidebar_keeps_its_width_whatever_it_holds(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let mut content_starts_at = |held: f32| {
+            let left = Rc::new(Cell::new(px(0.)));
+            let seen = left.clone();
+            let content = canvas(
+                move |bounds, _, _| seen.set(bounds.left()),
+                |_, (), _, _| {},
+            );
+            let row = Row::new()
+                .fill()
+                .align(Align::Stretch)
+                .child(Panel::sidebar().child(div().flex_none().w(px(held)).h(px(20.))))
+                .child(content.flex_1());
+            cx.draw(point(px(0.), px(0.)), size(px(900.), px(300.)), |_, _| {
+                div().size_full().child(row)
+            });
+            left.get()
+        };
+
+        assert_eq!(content_starts_at(10.), px(260.));
+        assert_eq!(content_starts_at(600.), px(260.));
     }
 }

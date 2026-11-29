@@ -25,6 +25,7 @@ pub struct Button {
     label: SharedString,
     variant: ButtonVariant,
     disabled: bool,
+    grow: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -35,6 +36,7 @@ impl Button {
             label: label.into(),
             variant: ButtonVariant::Secondary,
             disabled: false,
+            grow: false,
             on_click: None,
         }
     }
@@ -47,6 +49,13 @@ impl Button {
     /// A disabled button is dimmed and ignores clicks.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Takes the remaining space of its row. The label starts on the left,
+    /// and what does not fit is cut off.
+    pub fn grow(mut self) -> Self {
+        self.grow = true;
         self
     }
 
@@ -88,7 +97,14 @@ impl RenderOnce for Button {
             .bg(fill)
             .text_color(text)
             .text_size(theme.text_body)
-            .child(self.label)
+            .when(self.grow, |d| d.flex_1().min_w_0())
+            .child(
+                div()
+                    .when(self.grow, |d| {
+                        d.w_full().overflow_hidden().whitespace_nowrap()
+                    })
+                    .child(self.label),
+            )
             .when(!enabled, |d| d.opacity(0.5))
             .when(enabled, |d| {
                 d.cursor_pointer().hover(move |style| style.bg(hover))
