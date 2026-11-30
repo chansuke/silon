@@ -112,8 +112,8 @@ fn timeline(state: &InspectorState, dispatcher: &Dispatcher<InspectorAction>) ->
     let visible = state.visible();
     let selected = state.selected().map(|entry| entry.seq);
     let selected = visible.iter().position(|entry| Some(entry.seq) == selected);
-    let total = state.timeline.as_ref().map_or(0, |t| t.entries.len());
-    let dropped = state.timeline.as_ref().map_or(0, |t| t.dropped);
+    let total = state.shown_timeline().map_or(0, |t| t.entries.len());
+    let dropped = state.shown_timeline().map_or(0, |t| t.dropped);
     let mut count = format!("{} of {total} actions", visible.len());
     if dropped > 0 {
         count += &format!(", {dropped} older ones dropped");
@@ -143,7 +143,17 @@ fn timeline(state: &InspectorState, dispatcher: &Dispatcher<InspectorAction>) ->
         dispatcher.filter_map(move |index: usize| Some(InspectorAction::Select(*seqs.get(index)?))),
     );
 
-    let live = state.selection == Selection::Live;
+    let opened = state.opened().is_some();
+    let live = state.selection == Selection::Live && !opened;
+    let previous = state.previous.as_ref().map(|_| {
+        Button::new("previous", "Before restart")
+            .variant(if opened {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Secondary
+            })
+            .on_press(dispatcher, InspectorAction::OpenPrevious)
+    });
     Stack::new()
         .grow()
         .gap(Space::Sm)
@@ -157,6 +167,7 @@ fn timeline(state: &InspectorState, dispatcher: &Dispatcher<InspectorAction>) ->
                             .on_change(dispatcher.map(InspectorAction::Filter)),
                     ),
                 )
+                .children(previous)
                 .child(
                     Button::new("live", "Live")
                         .variant(if live {
@@ -202,12 +213,13 @@ fn details(state: &InspectorState, dispatcher: &Dispatcher<InspectorAction>) -> 
                 .on_press(dispatcher, InspectorAction::SendDraft),
         );
     let details = Stack::new().grow().gap(Space::Md);
-    let details = match &state.moment {
+    let details = match state.shown_moment() {
         Some(shown) => details.children(moment(shown, dispatcher)),
         None => {
-            let hint = match state.timeline {
-                Some(_) => "Use the app, and each action shows up here.",
-                None => "Start a Silon app with its introspect feature.",
+            let hint = match (state.opened(), &state.timeline) {
+                (Some(_), _) => "No action had loaded before the app restarted.",
+                (None, Some(_)) => "Use the app, and each action shows up here.",
+                (None, None) => "Start a Silon app with its introspect feature.",
             };
             details.child(Panel::new().grow().child(Text::new(hint).tone(Tone::Muted)))
         }
