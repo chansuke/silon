@@ -104,3 +104,19 @@ jobs:
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The one check that main requires. It always runs, as GitHub counts a
+  # skipped check as passed.
+  result:
+    name: mutants
+    if: ${{ always() }}
+    needs: mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check that every job passed
+        env:
+          RESULT: ${{ needs.mutants.result }}
+        run: |
+          echo "The mutants jobs: $RESULT"
+          [ "$RESULT" = success ]
