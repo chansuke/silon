@@ -1,9 +1,10 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, ElementId, ElementInputHandler, EntityInputHandler,
-    FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels,
-    Point, RenderOnce, Styled, UTF16Selection, Window, canvas, div, prelude::FluentBuilder, px,
+    AnyElement, App, AvailableSpace, Bounds, Context, ElementId, ElementInputHandler,
+    EntityInputHandler, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement, Pixels, Point, RenderOnce, Size, Styled, UTF16Selection, Window, canvas, div,
+    point, prelude::FluentBuilder, px,
 };
 use silon_gpui::Dispatcher;
 
@@ -307,6 +308,48 @@ impl EntityInputHandler for CaptureState {
     }
 }
 
+/// Where in `area` text of this `size` starts: at `caret`, moved as far as
+/// needed to fit, or at the bottom left without one. Text that does not fit
+/// starts at the edge.
+fn composing_origin(
+    caret: Option<Bounds<Pixels>>,
+    size: Size<Pixels>,
+    area: Bounds<Pixels>,
+) -> Point<Pixels> {
+    let wanted = caret.map_or(area.bottom_left(), |caret| caret.origin);
+    point(
+        wanted.x.min(area.right() - size.width).max(area.left()),
+        wanted.y.min(area.bottom() - size.height).max(area.top()),
+    )
+}
+
+/// Shows the text being composed over the area, at the caret. Must come
+/// after the child that sets the caret, which it does during prepaint.
+fn composing(marked: String, caret: Option<Caret>, theme: &Theme) -> impl IntoElement + use<> {
+    let mut text = div()
+        .rounded(theme.radius_sm)
+        .bg(theme.colors.surface)
+        .text_color(theme.colors.text)
+        .whitespace_nowrap()
+        .underline()
+        .debug_selector(|| "composing".into())
+        .child(marked)
+        .into_any_element();
+    canvas(
+        move |area, window, cx| {
+            let size = text.layout_as_root(AvailableSpace::min_size(), window, cx);
+            let caret = caret.as_ref().and_then(Caret::bounds);
+            text.prepaint_at(composing_origin(caret, size, area), window, cx);
+            text
+        },
+        |_, mut text, window, cx| text.paint(window, cx),
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 impl RenderOnce for KeyCapture {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| CaptureState {
@@ -319,6 +362,7 @@ impl RenderOnce for KeyCapture {
         let takes_text = self.on_text.is_some();
         let on_text = self.on_text;
         let caret = self.caret;
+        let drawn_caret = caret.clone();
         state.update(cx, |state, _| {
             state.on_text = on_text;
             state.caret = caret;
@@ -360,20 +404,7 @@ impl RenderOnce for KeyCapture {
             .absolute()
             .size_full()
         });
-        let composing = marked.map(|marked| {
-            div()
-                .absolute()
-                .bottom(theme.space(Space::Xs))
-                .left(theme.space(Space::Md))
-                .px(theme.space(Space::Xs))
-                .rounded(theme.radius_sm)
-                .bg(theme.colors.surface)
-                .border_1()
-                .border_color(theme.colors.accent)
-                .text_color(theme.colors.text)
-                .underline()
-                .child(marked)
-        });
+        let composing = marked.map(|marked| composing(marked, drawn_caret, theme));
 
         div()
             .id(self.id)
@@ -447,6 +478,57 @@ mod tests {
 
         state.caret = None;
         assert_eq!(state.caret_in(area), bounds(5., 6., 1., 24.));
+    }
+
+    #[test]
+    fn composed_text_stays_inside_the_area() {
+        let bounds = |x: f32, y: f32, w: f32, h: f32| {
+            Bounds::new(point(px(x), px(y)), gpui::size(px(w), px(h)))
+        };
+        let area = bounds(10., 20., 400., 300.);
+        let origin = |caret: Option<(f32, f32)>, w: f32, h: f32| {
+            let caret = caret.map(|(x, y)| bounds(x, y, 1., 18.));
+            let at = composing_origin(caret, gpui::size(px(w), px(h)), area);
+            (f32::from(at.x), f32::from(at.y))
+        };
+        assert_eq!(origin(Some((50., 60.)), 40., 20.), (50., 60.));
+        assert_eq!(origin(Some((400., 60.)), 40., 20.), (370., 60.));
+        assert_eq!(origin(Some((50., 310.)), 40., 20.), (50., 300.));
+        assert_eq!(origin(Some((50., 60.)), 500., 400.), (10., 20.));
+        assert_eq!(origin(None, 40., 20.), (10., 300.));
+    }
+
+    #[gpui::test]
+    fn composed_text_is_drawn_at_the_caret(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let cx = cx.add_empty_window();
+        let mut drawn = |cursor: (usize, usize)| {
+            let space = gpui::size(px(400.), px(300.));
+            cx.draw(gpui::point(px(10.), px(20.)), space, |_, cx| {
+                let caret = Caret::default();
+                let span = crate::Span {
+                    text: " ".repeat(40),
+                    ..Default::default()
+                };
+                let grid = crate::TextGrid::new(vec![vec![span]; 10])
+                    .cursor(cursor.0, cursor.1)
+                    .caret(&caret);
+                div().relative().size_full().child(grid).child(composing(
+                    "にほん".into(),
+                    Some(caret),
+                    Theme::of(cx),
+                ))
+            });
+            cx.debug_bounds("composing").unwrap()
+        };
+        // Cells are 8.4px by 18px with the test font.
+        let at = drawn((2, 5));
+        assert!((f32::from(at.left()) - 52.).abs() < 0.1, "{at:?}");
+        assert_eq!(at.top(), px(56.));
+        // At the right edge it moves to the left to fit.
+        let at = drawn((2, 47));
+        assert!(at.right() <= px(410.) && at.left() > px(300.), "{at:?}");
+        assert_eq!(at.top(), px(56.));
     }
 
     #[test]
