@@ -18,17 +18,29 @@ jobs:
   # rebuilds its crate, so the GUI/app crates (`silon-ui` and the `*-app`
   # crates) are excluded to keep build cost bounded.
   #
-  # Each shard tests consecutive mutants and first builds only the crates
-  # these are in, so few shards build GPUI.
+  # Cargo can pick other dependency features for several crates than for one,
+  # and then builds these dependencies again, so only crates that build quickly
+  # share a job. Crates with the most mutants are split into shards.
   mutants:
+    name: mutants (${{ matrix.name }} ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
-      # The other shards still report the mutants they missed.
+      # The other jobs still report the mutants they missed.
       fail-fast: false
       matrix:
         # cargo-mutants counts shards from 0.
-        shard: [0, 1, 2, 3]
+        include:
+          - { name: core, shard: 0/1, packages: silon-core counter-core todo-core terminal-core }
+          - { name: herdboard, shard: 0/2, packages: herdboard-core }
+          - { name: herdboard, shard: 1/2, packages: herdboard-core }
+          - { name: inspector, shard: 0/2, packages: inspector-core }
+          - { name: inspector, shard: 1/2, packages: inspector-core }
+          - { name: terminal-engine, shard: 0/2, packages: terminal-engine }
+          - { name: terminal-engine, shard: 1/2, packages: terminal-engine }
+          - { name: introspect, shard: 0/1, packages: silon-introspect }
+          - { name: mcp, shard: 0/1, packages: silon-mcp }
+          - { name: gpui, shard: 0/1, packages: silon-gpui }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,10 +48,13 @@ jobs:
           fetch-depth: 0
       - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # GPUI takes minutes to build but seconds to restore.
+        if: matrix.name == 'gpui'
         with:
           # Run cargo and rustc from the dev shell, not the runner's rustup.
           cmd-format: nix develop -c {0}
-          save-if: false
+          # Pull requests restore the cache that main saves.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: $/.github/actions/libghostty-vt
         id: libghostty-vt
       # A pull request mutates only the lines it changes unless it edits
@@ -60,15 +75,20 @@ jobs:
       - name: Check that the tests catch each mutant
         env:
           GHOSTTY_VT_LIB_DIR: ${{ steps.libghostty-vt.outputs.lib-dir }}
-          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          PACKAGES: ${{ matrix.packages }}
+          SHARD: ${{ matrix.shard }}
+          # rust-cache turns this off, but each mutant changes one crate a little.
+          CARGO_INCREMENTAL: 1
         run: |
-          mutants_args=(--shard "$SHARD")
+          # Build in the checkout, as copies do not use the restored target/.
+          mutants_args=(--in-place --shard "$SHARD")
+          for package in $PACKAGES; do
+            mutants_args+=(-p "$package")
+          done
           if [ -n "${DIFF_FILE:-}" ]; then
             mutants_args+=(--in-diff "$DIFF_FILE")
           fi
-          nix develop -c cargo mutants --all-features -o "$RUNNER_TEMP" "${mutants_args[@]}" \
-            -p silon-core -p counter-core -p todo-core -p herdboard-core -p inspector-core -p terminal-core \
-            -p terminal-engine -p silon-introspect -p silon-gpui -p silon-mcp
+          nix develop -c cargo mutants --all-features -o "$RUNNER_TEMP" "${mutants_args[@]}"
       - name: Report the mutants the tests missed
         if: ${{ !cancelled() }}
         run: |
