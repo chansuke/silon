@@ -39,9 +39,10 @@ fn counter_store() -> StoreHandle {
                     let entries: Vec<_> = (0..count)
                         .map(|seq| json!({ "seq": seq, "action": "Increment" }))
                         .collect();
-                    reply
-                        .send(json!({ "base": 0, "dropped": 0, "entries": entries }))
-                        .ok();
+                    let history = json!({
+                        "base": 0, "dropped": 0, "revision": count, "entries": entries,
+                    });
+                    reply.send(history).ok();
                 }
                 IntrospectionCommand::Replay { through, reply } => {
                     let state = through.map_or(count, |seq| seq + 1);
@@ -99,10 +100,22 @@ impl Client {
 
     /// Sends a request and returns its `result`.
     async fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.start(method, params).await;
+        self.response(id).await
+    }
+
+    /// Sends a request and returns its id.
+    async fn start(&mut self, method: &str, params: Value) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
             .await;
+        id
+    }
+
+    /// Skips messages until the response to request `id` and returns its
+    /// `result`.
+    async fn response(&mut self, id: u64) -> Value {
         loop {
             let line = tokio::time::timeout(TIMEOUT, self.stdout.next_line())
                 .await
@@ -237,6 +250,38 @@ async fn tools_forward_to_the_app() {
         parse(&text),
         json!({ "state": 1, "through": 0, "matches_current": false })
     );
+}
+
+#[tokio::test]
+async fn get_history_waits_for_another_revision() {
+    let url = serve_app().await;
+    let (mut client, _) = Client::initialize(&url).await;
+    let dispatch = json!({ "feature": "counter", "action": "Increment" });
+    client.call("dispatch_action", dispatch.clone()).await;
+
+    // An older revision is answered at once.
+    let older = json!({ "feature": "counter", "after": 0 });
+    let (_, text) = client.call("get_history", older).await;
+    assert_eq!(parse(&text)["revision"], json!(1));
+
+    let current = json!({
+        "name": "get_history",
+        "arguments": { "feature": "counter", "after": 1 },
+    });
+    let waiting = client.start("tools/call", current).await;
+    let early = tokio::time::timeout(Duration::from_millis(300), client.stdout.next_line()).await;
+    assert!(early.is_err(), "answered before a change: {early:?}");
+
+    // Other calls still work, and this one ends the wait. Its own response
+    // may come after the one that waits, so only that one is read.
+    let dispatch = json!({ "name": "dispatch_action", "arguments": dispatch });
+    client.start("tools/call", dispatch).await;
+    let answer = tokio::time::timeout(Duration::from_secs(5), client.response(waiting))
+        .await
+        .expect("the change did not end the wait");
+    let history = parse(answer["content"][0]["text"].as_str().unwrap());
+    assert_eq!(history["revision"], json!(2));
+    assert_eq!(history["entries"].as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]
