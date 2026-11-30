@@ -1,5 +1,6 @@
 //! Checks that introspection commands go through the store on the GPUI side.
 
+use futures::FutureExt;
 use gpui::{AppContext, TestAppContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -131,6 +132,7 @@ fn history_records_ui_effect_and_handle_actions_from_attach(cx: &mut TestAppCont
         Ok(json!({
             "base": 100,
             "dropped": 0,
+            "revision": 3,
             "entries": [
                 { "seq": 0, "action": { "AddLater": 2 } },
                 { "seq": 1, "action": { "Add": 2 } },
@@ -185,4 +187,72 @@ fn history_keeps_the_last_capacity_actions(cx: &mut TestAppContext) {
         .block_test(handle.replay(None))
         .unwrap();
     assert_eq!(replayed["matches_current"], json!(true));
+}
+
+/// Keeps the last number it was given.
+struct Last;
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+struct Put(i64);
+
+impl Feature for Last {
+    type State = i64;
+    type Action = Put;
+    type Effect = ();
+    type Subscription = std::convert::Infallible;
+
+    fn update(last: &mut i64, Put(n): Put) -> Command<()> {
+        *last = n;
+        Command::none()
+    }
+
+    fn coalesce_key(_: &Put) -> Option<String> {
+        Some("put".into())
+    }
+}
+
+impl EffectRunner<Last> for NoEffects {
+    fn run(&self, (): ()) -> BoxFuture<'static, Option<Put>> {
+        Box::pin(async { None })
+    }
+
+    fn subscribe(&self, subscription: std::convert::Infallible) -> BoxStream<'static, Put> {
+        match subscription {}
+    }
+}
+
+#[gpui::test]
+fn a_wait_ends_when_the_history_changes_or_the_store_is_gone(cx: &mut TestAppContext) {
+    let store = cx.new(|cx| Store::<Last, NoEffects>::new(0, NoEffects, cx));
+    let handle = store.update(cx, |store, cx| store.attach_introspection("last", cx));
+    let executor = cx.background_executor.clone();
+    let wait = |revision| {
+        let handle = handle.clone();
+        executor.spawn(async move { handle.history_changed(revision).await })
+    };
+
+    // The second action takes the place of the first, under the same seq.
+    for revision in 0..2 {
+        let mut changed = wait(revision);
+        cx.run_until_parked();
+        assert_eq!((&mut changed).now_or_never(), None, "nothing has changed");
+        store.update(cx, |store, cx| store.dispatch(Put(revision as i64), cx));
+        assert_eq!(cx.background_executor.block_test(changed), Ok(()));
+    }
+    let history = cx
+        .background_executor
+        .block_test(handle.get_history())
+        .unwrap();
+    assert_eq!(history["revision"], json!(2));
+    assert_eq!(history["entries"], json!([{ "seq": 0, "action": 1 }]));
+
+    let gone = wait(2);
+    cx.run_until_parked();
+    drop(store);
+    // GPUI releases dropped entities at the end of the next update.
+    cx.update(|_| {});
+    assert_eq!(
+        cx.background_executor.block_test(gone),
+        Err("store `last` is no longer running".to_string())
+    );
 }

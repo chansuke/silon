@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 use silon_core::{Feature, History};
+use tokio::sync::watch;
 
 /// Number of actions a store keeps before folding the oldest into the base.
 pub const HISTORY_CAPACITY: usize = 256;
@@ -13,6 +14,9 @@ pub(crate) struct ActionHistory<F: Feature> {
     history: History<F::State, Value>,
     /// The coalesce key of the last action.
     last_key: Option<String>,
+    /// How many actions were recorded, including those whose place another
+    /// took. Wakes whoever waits for a change.
+    revision: watch::Sender<u64>,
 }
 
 /// An action as the history stores it, taken before it is applied.
@@ -44,13 +48,19 @@ impl<F: Feature> ActionHistory<F> {
         Self {
             history: History::new(base, HISTORY_CAPACITY),
             last_key: None,
+            revision: watch::Sender::new(0),
         }
+    }
+
+    pub(crate) fn revisions(&self) -> watch::Receiver<u64> {
+        self.revision.subscribe()
     }
 
     /// Records an action, given the state `current` right after it was
     /// applied. It takes the place of the last one if both have the same
     /// coalesce key.
     pub(crate) fn record(&mut self, Recorded { action, key }: Recorded, current: &F::State) {
+        self.revision.send_modify(|revision| *revision += 1);
         let coalesces = key.is_some() && key == self.last_key;
         self.last_key = key;
         let entry = match action {
@@ -63,7 +73,7 @@ impl<F: Feature> ActionHistory<F> {
         self.history.record(entry, current, apply::<F>);
     }
 
-    /// `{"base": state, "dropped": n, "entries": [{"seq": n, "action": action}]}`.
+    /// `{"base": state, "dropped": n, "revision": n, "entries": [{"seq": n, "action": action}]}`.
     pub(crate) fn to_json(&self) -> Value {
         let entries: Vec<Value> = self
             .history
@@ -73,6 +83,7 @@ impl<F: Feature> ActionHistory<F> {
         json!({
             "base": serde_json::to_value(self.history.base()).unwrap_or(Value::Null),
             "dropped": self.history.first_seq(),
+            "revision": *self.revision.borrow(),
             "entries": entries,
         })
     }
@@ -231,6 +242,7 @@ mod tests {
             json!({
                 "base": "",
                 "dropped": 0,
+                "revision": 2,
                 "entries": [{ "seq": 0, "action": 1 }, { "seq": 1, "action": 2 }],
             })
         );
@@ -250,7 +262,7 @@ mod tests {
 
         assert_eq!(
             history.to_json(),
-            json!({ "base": "129", "dropped": 3, "entries": [] })
+            json!({ "base": "129", "dropped": 3, "revision": 3, "entries": [] })
         );
     }
 

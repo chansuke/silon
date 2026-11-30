@@ -4,11 +4,14 @@
 //! - `GET /state/{name}` returns a feature's state.
 //! - `POST /dispatch/{name}` dispatches the JSON body as an action and returns
 //!   the updated state.
-//! - `GET /history/{name}` returns the actions recorded since attach.
+//! - `GET /history/{name}[?after=REVISION]` returns the actions recorded since
+//!   attach. With `after`, it answers once the history has another revision,
+//!   or with what there is after [`HISTORY_WAIT`].
 //! - `GET /replay/{name}[?through=SEQ]` replays them without changing the store.
 
 use std::net::{SocketAddr, TcpListener};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
@@ -18,12 +21,16 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::time::timeout;
 
 use crate::{IntrospectionRegistry, StoreHandle};
 
 /// Loopback address the server binds to unless told otherwise.
 pub const DEFAULT_ADDR: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 3737);
+
+/// How long a request for a changed history waits for a change.
+pub const HISTORY_WAIT: Duration = Duration::from_secs(10);
 
 pub fn router(registry: IntrospectionRegistry) -> Router {
     Router::new()
@@ -75,12 +82,18 @@ pub fn spawn_server(
     registry: IntrospectionRegistry,
     addr: SocketAddr,
 ) -> std::io::Result<JoinHandle<()>> {
-    let listener = TcpListener::bind(addr)?;
+    serve_on(TcpListener::bind(addr)?, registry)
+}
+
+fn serve_on(
+    listener: TcpListener,
+    registry: IntrospectionRegistry,
+) -> std::io::Result<JoinHandle<()>> {
     listener.set_nonblocking(true)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .thread_name("silon-introspect")
-        .enable_io()
+        .enable_all()
         .build()?;
 
     std::thread::Builder::new()
@@ -132,14 +145,24 @@ async fn dispatch(
     Ok(Json(state))
 }
 
+#[derive(Deserialize)]
+struct HistoryQuery {
+    after: Option<u64>,
+}
+
 async fn get_history(
     State(registry): State<IntrospectionRegistry>,
     Path(name): Path<String>,
+    query: Result<Query<HistoryQuery>, QueryRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let history = find(&registry, &name)?
-        .get_history()
-        .await
-        .map_err(ApiError::unavailable)?;
+    let Query(query) = query.map_err(|rejection| ApiError::bad_request(rejection.body_text()))?;
+    let handle = find(&registry, &name)?;
+    if let Some(revision) = query.after
+        && let Ok(changed) = timeout(HISTORY_WAIT, handle.history_changed(revision)).await
+    {
+        changed.map_err(ApiError::unavailable)?;
+    }
+    let history = handle.get_history().await.map_err(ApiError::unavailable)?;
     Ok(Json(history))
 }
 
@@ -202,6 +225,8 @@ mod tests {
     use crate::tests::fake_store;
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
     use tower::ServiceExt;
 
     fn registry() -> IntrospectionRegistry {
@@ -311,6 +336,60 @@ mod tests {
             body["error"].as_str().unwrap().contains("through"),
             "{body}"
         );
+    }
+
+    /// How long `request` took, and the revision of the history it got.
+    async fn timed(router: Router, request: Request<Body>) -> (Duration, Value) {
+        let start = tokio::time::Instant::now();
+        let (status, body) = call(router, request).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        (start.elapsed(), body["revision"].clone())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn history_after_a_revision_waits_for_a_change() {
+        let app = router(registry());
+        let after = |revision| get(&format!("/history/counter?after={revision}"));
+
+        let (took, revision) = timed(app.clone(), after(0)).await;
+        assert!(took >= HISTORY_WAIT, "{took:?}");
+        assert_eq!(revision, json!(0));
+
+        let waiting = tokio::spawn(timed(app.clone(), after(0)));
+        let delay = HISTORY_WAIT / 2;
+        tokio::time::sleep(delay).await;
+        assert!(!waiting.is_finished());
+        call(app.clone(), post("/dispatch/counter", r#""Increment""#)).await;
+        let (took, revision) = waiting.await.unwrap();
+        assert!(took >= delay && took < HISTORY_WAIT, "{took:?}");
+        assert_eq!(revision, json!(1));
+
+        // A newer revision than the app has is from before it restarted.
+        for stale in [0, 7] {
+            let (took, revision) = timed(app.clone(), after(stale)).await;
+            assert_eq!((took, revision), (Duration::ZERO, json!(1)));
+        }
+
+        let (status, body) = call(app, get("/history/counter?after=minus")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body["error"].as_str().unwrap().contains("after"), "{body}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn the_server_itself_can_wait_for_a_change() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        serve_on(listener, registry()).unwrap();
+
+        // Revision 7 is not the current one, so the answer comes at once.
+        stream
+            .write_all(
+                b"GET /history/counter?after=7 HTTP/1.1\r\nHost: app\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     }
 
     #[tokio::test]
