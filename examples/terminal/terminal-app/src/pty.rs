@@ -39,7 +39,15 @@ impl Pty {
         let (program, args) = argv
             .split_first()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no program to run"))?;
-        let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
+        let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY;
+        // A program that inherits its own master never sees the terminal
+        // close. Linux can set this as it opens, so that no program another
+        // thread starts in between inherits it either.
+        #[cfg(target_os = "linux")]
+        let flags = flags | OpenptFlags::CLOEXEC;
+        let master = rustix::pty::openpt(flags)?;
+        #[cfg(not(target_os = "linux"))]
+        rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC)?;
         rustix::pty::grantpt(&master)?;
         rustix::pty::unlockpt(&master)?;
         rustix::termios::tcsetwinsize(&master, winsize(size))?;
@@ -229,5 +237,23 @@ mod tests {
         let _ = reader.read_to_end(&mut Vec::new());
 
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn the_program_is_hung_up_when_the_app_is_killed() {
+        let mut pty = Pty::spawn(&sh("echo ready; sleep 30"), Size::default(), None).unwrap();
+        read_until(&mut pty.reader().unwrap(), "ready");
+
+        // Nothing is dropped in a killed app. The system only closes its
+        // side of the terminal.
+        let mut child = pty.child.take().unwrap();
+        drop(pty);
+
+        let ended = (0..100).any(|_| {
+            thread::sleep(Duration::from_millis(20));
+            child.try_wait().unwrap().is_some()
+        });
+        let _ = rustix::process::kill_process_group(Pid::from_child(&child), Signal::KILL);
+        assert!(ended, "the program still runs");
     }
 }
