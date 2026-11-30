@@ -17,9 +17,18 @@ jobs:
   # Every mutant of the listed crates must make a test fail. Each mutant
   # rebuilds its crate, so the GUI/app crates (`silon-ui` and the `*-app`
   # crates) are excluded to keep build cost bounded.
+  #
+  # Each shard tests consecutive mutants and first builds only the crates
+  # these are in, so few shards build GPUI.
   mutants:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      # The other shards still report the mutants they missed.
+      fail-fast: false
+      matrix:
+        # cargo-mutants counts shards from 0.
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,10 +60,11 @@ jobs:
       - name: Check that the tests catch each mutant
         env:
           GHOSTTY_VT_LIB_DIR: ${{ steps.libghostty-vt.outputs.lib-dir }}
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
-          mutants_args=()
+          mutants_args=(--shard "$SHARD")
           if [ -n "${DIFF_FILE:-}" ]; then
-            mutants_args=(--in-diff "$DIFF_FILE")
+            mutants_args+=(--in-diff "$DIFF_FILE")
           fi
           nix develop -c cargo mutants --all-features -o "$RUNNER_TEMP" "${mutants_args[@]}" \
             -p silon-core -p counter-core -p todo-core -p herdboard-core -p inspector-core -p terminal-core \
