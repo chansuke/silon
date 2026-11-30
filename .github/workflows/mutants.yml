@@ -21,6 +21,7 @@ jobs:
   # Cargo can pick other dependency features for several crates than for one,
   # and then builds these dependencies again, so only crates that build quickly
   # share a job. Crates with the most mutants are split into shards.
+  # scripts/check-mutants-jobs.sh checks that no crate or shard is missing.
   mutants:
     name: mutants (${{ matrix.name }} ${{ matrix.shard }})
     runs-on: ubuntu-latest

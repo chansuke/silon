@@ -53,6 +53,8 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       - name: Check crate boundaries
         run: nix develop -c scripts/check-architecture.sh
+      - name: Check that the mutation tests cover every crate
+        run: nix develop -c scripts/check-mutants-jobs.sh
       # Exercise silon-gpui and silon-ui without optional features (`introspect`,
       # `components`) at runtime, not just compile time.
       - name: Test default features
