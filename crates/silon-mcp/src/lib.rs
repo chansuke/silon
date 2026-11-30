@@ -18,8 +18,9 @@ pub const DEFAULT_URL: &str = "http://127.0.0.1:3737";
 
 const INSTRUCTIONS: &str = "Reads and drives a running Silon app. Call list_features \
 first: it names each feature and gives the JSON Schema of its actions. dispatch_action \
-returns the state right after the action; effects such as timers finish later, so read \
-get_state again to see their results. get_history lists the recent actions (up to 256) \
+returns the state right after the action; effects such as timers finish later, as \
+actions of their own. To wait for one, call get_history, and while it is not listed, call \
+it again with the revision it returned as after. Then read get_state. get_history lists the recent actions (up to 256) \
 in order, with only the last of a run that overwrite each other, such as screen updates, and replay recomputes the state from them without changing the app.";
 
 #[derive(Clone)]
@@ -42,6 +43,15 @@ pub struct DispatchParams {
     /// The action as JSON, valid against the feature's schema from
     /// list_features, e.g. "Increment" or {"DraftChanged": "milk"}.
     pub action: Value,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct HistoryParams {
+    /// A feature name from list_features, e.g. "counter".
+    pub feature: String,
+    /// The `revision` of the last history read, to wait for another one.
+    /// Omit it to answer at once, and once the app has restarted.
+    pub after: Option<u64>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -89,14 +99,18 @@ impl SilonMcp {
     }
 
     #[tool(
-        description = "Return the recent actions of a feature (up to 256), oldest first: {base, dropped, revision, entries: [{seq, action}]}. Applying the entries to base gives the current state."
+        description = "Return the recent actions of a feature (up to 256), oldest first: {base, dropped, revision, entries: [{seq, action}]}. Applying the entries to base gives the current state. With `after`, it answers as soon as the history has another revision, or unchanged after 10 seconds."
     )]
     async fn get_history(
         &self,
-        Parameters(FeatureParams { feature }): Parameters<FeatureParams>,
+        Parameters(HistoryParams { feature, after }): Parameters<HistoryParams>,
     ) -> Result<String, String> {
-        self.send(self.client.get(self.url(&["history", &feature])))
-            .await
+        let mut url = self.url(&["history", &feature]);
+        if let Some(after) = after {
+            url.query_pairs_mut()
+                .append_pair("after", &after.to_string());
+        }
+        self.send(self.client.get(url)).await
     }
 
     #[tool(
