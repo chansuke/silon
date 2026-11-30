@@ -322,6 +322,123 @@ fn a_restarted_app_starts_over_however_much_it_has_recorded() {
     assert_eq!(shown(&h).unwrap().0, 6);
 }
 
+/// An inspector whose app restarted after action 6 and then did `actions`.
+fn restarted(actions: &[Value]) -> Harness {
+    let mut h = showing();
+    poll(&mut h, history(json!(0), 0, actions));
+    h.take_effects();
+    h
+}
+
+#[test]
+fn the_run_before_a_restart_can_be_opened_and_copied() {
+    let mut h = restarted(&[json!("New")]);
+    assert_eq!(visible(&h), [0], "the new run is shown first");
+    assert!(h.state.opened().is_none());
+
+    h.send(InspectorAction::OpenPrevious);
+    assert_eq!(visible(&h), [4, 5, 6]);
+    assert_eq!(h.state.selected().unwrap().seq, 6);
+    let moment = h.state.shown_moment().unwrap();
+    assert_eq!(moment.after, Some(json!(60)));
+    h.send(InspectorAction::EditMoment);
+    assert_eq!(h.state.draft, r#"{"Add":3}"#);
+    assert!(h.take_effects().is_empty(), "nothing is left to ask for");
+
+    h.send(InspectorAction::CopyTest);
+    let actions = [
+        entry(4, json!("Go")),
+        entry(5, json!({ "Add": 2 })),
+        entry(6, json!({ "Add": 3 })),
+    ];
+    let source = export::test_source("one", &json!(10), &actions, &json!(60));
+    assert_eq!(h.take_effects(), [InspectorEffect::Copy(source)]);
+
+    h.send(InspectorAction::Follow);
+    assert_eq!((visible(&h), &h.state.notice), (vec![0], &None));
+    assert_eq!(h.state.selected().unwrap().seq, 0);
+    h.send(InspectorAction::OpenPrevious);
+    assert_eq!(visible(&h), [4, 5, 6], "it can be opened again");
+}
+
+#[test]
+fn only_the_loaded_action_of_the_previous_run_can_be_shown() {
+    let mut h = restarted(&[json!("New")]);
+    h.send(InspectorAction::OpenPrevious);
+    for action in [InspectorAction::Select(4), InspectorAction::Step(-1)] {
+        h.send(action);
+        assert!(h.take_effects().is_empty(), "the app cannot replay it");
+        assert_eq!(h.state.selected().unwrap().seq, 6);
+        let notice = h.state.notice.clone().unwrap();
+        assert!(notice.failed && notice.text.contains("restarted"));
+    }
+    h.send(InspectorAction::OpenPrevious);
+    assert!(h.state.notice.is_some(), "it is open already");
+    h.send(InspectorAction::Select(6));
+    assert_eq!(h.state.notice, None);
+
+    // Action 0 is one of the new run.
+    h.send(InspectorAction::Select(0));
+    assert_eq!(
+        (h.state.selected().unwrap().seq, &h.state.notice),
+        (6, &None)
+    );
+}
+
+#[test]
+fn the_new_run_is_followed_while_the_previous_one_is_open() {
+    let mut h = restarted(&[]);
+    h.send(InspectorAction::OpenPrevious);
+    poll(&mut h, history(json!(0), 0, &[json!("New")]));
+    let after = call(&mut h, get("/replay/one?through=0"));
+    answer(&mut h, after, json!({ "state": 1 }));
+    assert_eq!(visible(&h), [4, 5, 6]);
+    assert_eq!(h.state.shown_moment().unwrap().entry.seq, 6);
+
+    h.send(InspectorAction::Follow);
+    assert!(h.take_effects().is_empty(), "it has loaded already");
+    assert_eq!(shown(&h), Some((0, Some(json!(0)), Some(json!(1)))));
+}
+
+#[test]
+fn the_previous_run_is_the_last_one_with_actions() {
+    let previous = |h: &Harness| h.state.previous.as_ref().unwrap().timeline.base.clone();
+    let mut again = history(json!(5), 0, &[json!("Again")]);
+    again["revision"] = json!(0);
+
+    // The new run had no actions before it, too, restarted.
+    let mut empty = history(json!(7), 0, &[]);
+    empty["revision"] = json!(1);
+    let mut h = showing();
+    poll(&mut h, empty);
+    poll(&mut h, again.clone());
+    assert_eq!(previous(&h), json!(10));
+
+    // It had one.
+    let mut h = restarted(&[json!("New")]);
+    poll(&mut h, again.clone());
+    assert_eq!(previous(&h), json!(0));
+
+    // It had one, but another run is being looked at.
+    let mut h = restarted(&[json!("New")]);
+    h.send(InspectorAction::OpenPrevious);
+    poll(&mut h, again);
+    assert_eq!((previous(&h), visible(&h)), (json!(10), vec![4, 5, 6]));
+}
+
+#[test]
+fn the_previous_run_belongs_to_its_feature() {
+    let mut h = showing();
+    h.send(InspectorAction::OpenPrevious);
+    assert_eq!(visible(&h), [4, 5, 6], "there is no previous run");
+    assert_eq!(h.state.previous, None);
+
+    let mut h = restarted(&[]);
+    h.send(InspectorAction::OpenPrevious)
+        .send(InspectorAction::SelectFeature("two/2".into()));
+    assert_eq!((&h.state.previous, visible(&h)), (&None, vec![]));
+}
+
 #[test]
 fn the_last_action_loaded_from_a_lost_app_stays_and_can_be_copied() {
     let mut h = showing();

@@ -112,6 +112,16 @@ impl Moment {
     }
 }
 
+/// What the app recorded before it restarted. Its states are gone with it,
+/// except for the moment that had loaded.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Previous {
+    pub timeline: Timeline,
+    pub moment: Option<Moment>,
+    /// Whether this is shown instead of what the app records now.
+    pub open: bool,
+}
+
 /// How the last thing the user asked for went.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notice {
@@ -146,6 +156,8 @@ pub struct InspectorState {
     /// The moment shown, until the one selected has loaded.
     pub moment: Option<Moment>,
     pub loading: Option<Moment>,
+    /// The last run that recorded any action.
+    pub previous: Option<Previous>,
     /// Words an action's name must contain, or must not after a `-`.
     pub filter: String,
     /// The action being written, as JSON.
@@ -177,6 +189,8 @@ pub enum InspectorAction {
     Step(i32),
     /// Goes back to showing the newest action.
     Follow,
+    /// Shows what the app recorded before it restarted.
+    OpenPrevious,
     Filter(String),
     Draft(String),
     /// Sends the action that is being written.
@@ -275,11 +289,31 @@ impl InspectorState {
             selection: Selection::Live,
             moment: None,
             loading: None,
+            previous: None,
             filter: String::new(),
             draft: String::new(),
             notice: None,
             pending: BTreeMap::new(),
             next_id: 0,
+        }
+    }
+
+    /// What is shown from before the app restarted.
+    pub fn opened(&self) -> Option<&Previous> {
+        self.previous.as_ref().filter(|previous| previous.open)
+    }
+
+    pub fn shown_timeline(&self) -> Option<&Timeline> {
+        match self.opened() {
+            Some(previous) => Some(&previous.timeline),
+            None => self.timeline.as_ref(),
+        }
+    }
+
+    pub fn shown_moment(&self) -> Option<&Moment> {
+        match self.opened() {
+            Some(previous) => previous.moment.as_ref(),
+            None => self.moment.as_ref(),
         }
     }
 
@@ -290,7 +324,7 @@ impl InspectorState {
             .split_whitespace()
             .filter(|word| *word != "-")
             .partition(|word| word.starts_with('-'));
-        let entries = self.timeline.iter().flat_map(|timeline| &timeline.entries);
+        let entries = self.shown_timeline().into_iter().flat_map(|t| &t.entries);
         entries
             .filter(|entry| {
                 let name = action_name(&entry.action).to_lowercase();
@@ -300,8 +334,16 @@ impl InspectorState {
             .collect()
     }
 
-    /// The selected action.
+    /// The selected action of those that are shown.
     pub fn selected(&self) -> Option<&Entry> {
+        match self.opened() {
+            Some(previous) => previous.moment.as_ref().map(|moment| &moment.entry),
+            None => self.current(),
+        }
+    }
+
+    /// The selected action of those the app records now.
+    fn current(&self) -> Option<&Entry> {
         let entries = &self.timeline.as_ref()?.entries;
         match self.selection {
             Selection::Live => entries.last(),
@@ -399,6 +441,7 @@ impl InspectorState {
         self.selection = Selection::Live;
         self.moment = None;
         self.loading = None;
+        self.previous = None;
         self.notice = None;
         self.draft.clear();
         self.forget(&[Purpose::Before, Purpose::After, Purpose::Dispatch]);
@@ -444,15 +487,25 @@ impl InspectorState {
             Ok(timeline) => timeline,
             Err(err) => return self.lose(format!("cannot read the history: {err}")),
         };
-        let old = self.timeline.as_ref();
-        let restarted = old.is_some_and(|old| !old.continues_in(&timeline));
+        let old = self.timeline.take();
+        let restarted = old.filter(|old| !old.continues_in(&timeline));
         self.timeline = Some(timeline);
-        if restarted {
-            self.moment = None;
+        if let Some(old) = restarted {
+            let moment = self.moment.take();
             self.loading = None;
             self.forget(&[Purpose::Before, Purpose::After]);
+            self.selection = Selection::Live;
+            // A run being looked at stays, and so does one before an app
+            // that crashed again before any action.
+            if self.opened().is_none() && !old.entries.is_empty() {
+                self.previous = Some(Previous {
+                    timeline: old,
+                    moment,
+                    open: false,
+                });
+            }
         }
-        if restarted || self.selected().is_none() {
+        if self.current().is_none() {
             self.selection = Selection::Live;
         }
         let load = self.load();
@@ -462,7 +515,7 @@ impl InspectorState {
     /// Loads the states around the selected action, unless they are shown
     /// or being loaded already.
     fn load(&mut self) -> InspectorCommand {
-        let (Some(entry), Some(feature)) = (self.selected().cloned(), self.feature.clone()) else {
+        let (Some(entry), Some(feature)) = (self.current().cloned(), self.feature.clone()) else {
             return Command::none();
         };
         let is_entry = |moment: &Option<Moment>| moment.as_ref().is_some_and(|m| m.entry == entry);
@@ -521,15 +574,37 @@ impl InspectorState {
     /// Selects and loads an action. While the app is offline only the one
     /// that is shown can be, and it must not be lost for another.
     fn select(&mut self, selection: Selection) -> InspectorCommand {
+        if let Some(opened) = self.opened() {
+            let moment = opened.moment.as_ref();
+            let shown = moment.map(|moment| Selection::At(moment.entry.seq));
+            if shown == Some(selection) {
+                self.notice = None;
+            } else {
+                self.report(Err(
+                    "The app has restarted, so this cannot be loaded.".into()
+                ));
+            }
+            return Command::none();
+        }
         let previous = std::mem::replace(&mut self.selection, selection);
         let shown = self.moment.as_ref().map(|moment| &moment.entry);
-        if self.link != Link::Online && self.selected() != shown {
+        if self.link != Link::Online && self.current() != shown {
             self.selection = previous;
             self.report(Err("The app is offline, so this cannot be loaded.".into()));
             return Command::none();
         }
         self.notice = None;
         self.load()
+    }
+
+    /// Shows what the app records now, or what it did before it restarted.
+    fn open_previous(&mut self, open: bool) {
+        if let Some(previous) = &mut self.previous
+            && previous.open != open
+        {
+            previous.open = open;
+            self.notice = None;
+        }
     }
 
     fn step(&mut self, by: i32) -> InspectorCommand {
@@ -571,8 +646,8 @@ impl InspectorState {
 
     /// The test for the session up to the shown action.
     fn test(&self) -> Option<String> {
-        let moment = self.moment.as_ref()?;
-        let timeline = self.timeline.as_ref()?;
+        let moment = self.shown_moment()?;
+        let timeline = self.shown_timeline()?;
         let shown = timeline.entries.iter().position(|e| *e == moment.entry)?;
         Some(export::test_source(
             self.feature.as_ref()?,
@@ -640,13 +715,17 @@ impl Feature for Inspector {
                 }
             }
             InspectorAction::Select(seq) => {
-                let mut entries = state.timeline.iter().flat_map(|t| &t.entries);
+                let mut entries = state.shown_timeline().into_iter().flat_map(|t| &t.entries);
                 if entries.any(|entry| entry.seq == seq) {
                     return state.select(Selection::At(seq));
                 }
             }
             InspectorAction::Step(by) => return state.step(by),
-            InspectorAction::Follow => return state.select(Selection::Live),
+            InspectorAction::Follow => {
+                state.open_previous(false);
+                return state.select(Selection::Live);
+            }
+            InspectorAction::OpenPrevious => state.open_previous(true),
             InspectorAction::Filter(filter) => state.filter = filter,
             InspectorAction::Draft(draft) => {
                 state.draft = draft;
@@ -654,7 +733,7 @@ impl Feature for Inspector {
             }
             InspectorAction::SendDraft => return state.send_draft(),
             InspectorAction::EditMoment => {
-                if let Some(moment) = &state.moment {
+                if let Some(moment) = state.shown_moment() {
                     state.draft = moment.entry.action.to_string();
                     state.notice = None;
                 }
