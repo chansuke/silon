@@ -1,9 +1,14 @@
-use terminal_core::{MouseButton, MouseKind};
+use terminal_core::{MouseButton, MouseKind, Pixel};
 
 use super::*;
 
 fn engine(cols: u16, rows: u16) -> Engine {
-    Engine::new(Size { cols, rows }).unwrap()
+    Engine::new(Size {
+        cols,
+        rows,
+        cell: None,
+    })
+    .unwrap()
 }
 
 fn key(name: &str, text: Option<&str>) -> Key {
@@ -111,7 +116,12 @@ fn queries_titles_directories_and_bells_are_reported() {
 #[test]
 fn resizing_changes_the_grid() {
     let mut e = engine(10, 2);
-    e.resize(Size { cols: 4, rows: 5 }).unwrap();
+    e.resize(Size {
+        cols: 4,
+        rows: 5,
+        cell: None,
+    })
+    .unwrap();
 
     assert_eq!(e.screen().unwrap().lines.len(), 5);
     let reports = e.feed(b"\x1b[18t");
@@ -350,7 +360,12 @@ fn a_selection_keeps_its_text_when_the_lines_rewrap() {
     e.feed(b"abcdefgh\r\nnext");
     select(&mut e, at(0, 2), at(0, 7));
 
-    e.resize(Size { cols: 4, rows: 4 }).unwrap();
+    e.resize(Size {
+        cols: 4,
+        rows: 4,
+        cell: None,
+    })
+    .unwrap();
 
     assert_eq!(e.selected_text().unwrap().as_deref(), Some("cdefg"));
     assert_eq!(e.screen().unwrap().selection, Some((at(0, 2), at(1, 3))));
@@ -419,6 +434,7 @@ fn mouse(kind: MouseKind, row: u16, col: u16) -> Mouse {
         kind,
         cell: at(row, col),
         edge: at(row, col),
+        pixel: Pixel::default(),
         shift: false,
         alt: false,
         ctrl: false,
@@ -483,6 +499,57 @@ fn a_program_that_tracks_the_mouse_gets_its_buttons_drags_and_wheel() {
 }
 
 #[test]
+fn a_program_that_asks_for_pixels_gets_them_and_the_cell_size() {
+    let cell = CellPixels {
+        width: 10,
+        height: 20,
+    };
+    let mut e = Engine::new(Size {
+        cols: 20,
+        rows: 5,
+        cell: Some(cell),
+    })
+    .unwrap();
+    assert_eq!(
+        engine(20, 5).feed(b"\x1b[14t\x1b[16t"),
+        [
+            Report::Reply(b"\x1b[4;0;0t".to_vec()),
+            Report::Reply(b"\x1b[6;0;0t".to_vec()),
+        ]
+    );
+    let replies = e.feed(b"\x1b[14t\x1b[16t");
+    assert_eq!(
+        replies,
+        [
+            Report::Reply(b"\x1b[4;100;200t".to_vec()),
+            Report::Reply(b"\x1b[6;20;10t".to_vec()),
+        ]
+    );
+
+    e.feed(b"\x1b[?1000h\x1b[?1016h");
+    let pressed = Mouse {
+        pixel: Pixel { x: 47, y: 33 },
+        ..mouse(MouseKind::Press(LEFT), 1, 4)
+    };
+    // An event that gives only its cell, as an agent may send, reports
+    // the middle of that cell. Pixels count from 1, as cells do.
+    let only_cell = mouse(MouseKind::Release(LEFT), 1, 4);
+    // So does a pixel past the cell.
+    let past_cell = Mouse {
+        pixel: Pixel { x: 55, y: 33 },
+        ..mouse(MouseKind::Press(LEFT), 1, 4)
+    };
+    assert_eq!(
+        sent(&mut e, &[pressed, only_cell, past_cell]).replace('\x1b', ""),
+        "[<0;48;34M[<0;46;31m[<0;46;34M"
+    );
+
+    // Cells are still reported as cells.
+    e.feed(b"\x1b[?1006h");
+    assert_eq!(sent(&mut e, &[pressed]), "\x1b[<0;5;2M");
+}
+
+#[test]
 fn moves_without_a_button_go_only_to_programs_that_ask_for_them() {
     let mut e = engine(10, 2);
     e.feed(b"\x1b[?1002h\x1b[?1006h");
@@ -529,7 +596,12 @@ fn shift_selects_even_when_the_program_tracks_the_mouse() {
 fn mouse_places_follow_a_resize() {
     let mut e = engine(4, 2);
     e.feed(b"\x1b[?1000h\x1b[?1006h");
-    e.resize(Size { cols: 30, rows: 9 }).unwrap();
+    e.resize(Size {
+        cols: 30,
+        rows: 9,
+        cell: None,
+    })
+    .unwrap();
 
     let press = [mouse(MouseKind::Press(LEFT), 8, 29)];
     assert_eq!(sent(&mut e, &press), "\x1b[<0;30;9M");

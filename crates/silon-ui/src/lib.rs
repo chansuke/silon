@@ -28,7 +28,7 @@ pub use layout::{Align, Flex, Justify, Panel, Row, Stack};
 pub use list::List;
 pub use text::{Text, TextSize};
 pub use text_grid::{
-    GridButton, GridMouse, GridMouseKind, GridPoint, GridSize, Rgb, Span, TextGrid,
+    GridButton, GridMouse, GridMouseKind, GridPixel, GridPoint, GridSize, Rgb, Span, TextGrid,
 };
 pub use theme::{Colors, Space, Theme, Tone};
 

@@ -4,7 +4,7 @@ use ghostty_vt::Error;
 use ghostty_vt::key::Mods;
 use ghostty_vt::mouse::{Action, Button, Encoder, EncoderSize, Event, Position};
 use ghostty_vt::terminal::Terminal;
-use terminal_core::{Mouse, MouseButton, MouseKind};
+use terminal_core::{CellPixels, Mouse, MouseButton, MouseKind};
 
 pub struct MouseReports {
     encoder: Encoder,
@@ -33,7 +33,13 @@ impl MouseReports {
 
     /// The bytes that report `mouse` to the program, which can be none, or
     /// `None` when the mouse is not the program's.
-    pub fn encode(&mut self, terminal: &Terminal, mouse: &Mouse) -> Result<Option<Vec<u8>>, Error> {
+    /// Without `cell`, each cell counts as one pixel.
+    pub fn encode(
+        &mut self,
+        terminal: &Terminal,
+        mouse: &Mouse,
+        cell: Option<CellPixels>,
+    ) -> Result<Option<Vec<u8>>, Error> {
         let for_program = match mouse.kind {
             MouseKind::Release(button) | MouseKind::Move(Some(button)) => {
                 self.held.contains(&button)
@@ -70,28 +76,30 @@ impl MouseReports {
         // The encoder drops most events outside the screen, but a drag can
         // go on there.
         let (cols, rows) = (terminal.cols()?, terminal.rows()?);
-        let y = mouse.cell.row.min(rows - 1);
-        let x = mouse.cell.col.min(cols - 1);
+        let (width, height) = cell.map_or((1, 1), |cell| {
+            (u32::from(cell.width.max(1)), u32::from(cell.height.max(1)))
+        });
+        let x = within(mouse.pixel.x, mouse.cell.col.min(cols - 1), width);
+        let y = within(mouse.pixel.y, mouse.cell.row.min(rows - 1), height);
         let mut mods = Mods::empty();
         mods.set(Mods::SHIFT, mouse.shift);
         mods.set(Mods::ALT, mouse.alt);
         mods.set(Mods::CTRL, mouse.ctrl);
-        // The encoder works in pixels, so each cell is one pixel here.
         self.event
             .set_action(action)
             .set_button(button)
             .set_mods(mods)
             .set_position(Position {
-                x: f32::from(x) + 0.5,
-                y: f32::from(y) + 0.5,
+                x: x as f32 + 0.5,
+                y: y as f32 + 0.5,
             });
         self.encoder
             .set_options_from_terminal(terminal)
             .set_size(EncoderSize {
-                screen_width: cols.into(),
-                screen_height: rows.into(),
-                cell_width: 1,
-                cell_height: 1,
+                screen_width: u32::from(cols) * width,
+                screen_height: u32::from(rows) * height,
+                cell_width: width,
+                cell_height: height,
                 padding_top: 0,
                 padding_bottom: 0,
                 padding_right: 0,
@@ -100,5 +108,17 @@ impl MouseReports {
         let mut bytes = Vec::new();
         self.encoder.encode_to_vec(&self.event, &mut bytes)?;
         Ok(Some(bytes.repeat(times as usize)))
+    }
+}
+
+/// `pixel` if it is in cell `at` of cells `size` pixels long, or else the
+/// middle of that cell. The cell decides, so an event that gives only its
+/// cell still reports that cell.
+fn within(pixel: u32, at: u16, size: u32) -> u32 {
+    let start = u32::from(at) * size;
+    if (start..start + size).contains(&pixel) {
+        pixel
+    } else {
+        start + size / 2
     }
 }

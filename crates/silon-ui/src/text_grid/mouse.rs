@@ -9,7 +9,7 @@ use gpui::{
 };
 use silon_gpui::Dispatcher;
 
-use super::GridPoint;
+use super::{GridPoint, whole_pixels};
 
 /// A mouse button a grid reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +44,15 @@ pub enum GridMouseKind {
     Wheel(i32),
 }
 
+/// A place on the grid in pixels, from its top left, with each cell as
+/// many whole pixels as [`GridSize`](super::GridSize) gives. Divided by
+/// that size, it is the cell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GridPixel {
+    pub x: u32,
+    pub y: u32,
+}
+
 /// One thing the mouse did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GridMouse {
@@ -52,9 +61,19 @@ pub struct GridMouse {
     pub cell: GridPoint,
     /// The nearest place between two cells of the row.
     pub edge: GridPoint,
+    /// The pointer in pixels.
+    pub pixel: GridPixel,
     pub shift: bool,
     pub alt: bool,
     pub ctrl: bool,
+}
+
+/// Where the pointer is on the grid.
+#[derive(Clone, Copy)]
+struct Place {
+    cell: GridPoint,
+    edge: GridPoint,
+    pixel: GridPixel,
 }
 
 /// What the grid remembers between events.
@@ -64,7 +83,8 @@ pub(super) struct Tracker {
     carry: f32,
     /// Buttons pressed on the grid and not released yet.
     held: Vec<GridButton>,
-    /// Where the pointer was last reported.
+    /// The cell and edge where the pointer was last reported. Moves within
+    /// them are left out.
     last: Option<(GridPoint, GridPoint)>,
 }
 
@@ -81,33 +101,41 @@ pub(super) struct MouseArea {
 }
 
 impl MouseArea {
-    /// The cell under `position` and the edge nearest to it, on the
-    /// nearest row.
-    fn locate(&self, position: Point<Pixels>) -> Option<(GridPoint, GridPoint)> {
+    /// The cell under `position`, the edge nearest to it and the pixel,
+    /// on the nearest row.
+    fn locate(&self, position: Point<Pixels>) -> Option<Place> {
         let last = self.rows.checked_sub(1)?;
         let from = position - self.origin.get();
         let cols = from.x / self.cell.width;
+        let rows = from.y / self.cell.height;
         // The casts saturate: left of and above the grid is 0.
-        let row = ((from.y / self.cell.height) as usize).min(last);
+        let row = (rows as usize).min(last);
         let on_row = |col: f32| GridPoint {
             row,
             col: col as usize,
         };
-        Some((on_row(cols), on_row(cols.round())))
+        let (width, height) = whole_pixels(self.cell);
+        let bottom = u32::try_from(last + 1)
+            .unwrap_or(u32::MAX)
+            .saturating_mul(height.into())
+            - 1;
+        Some(Place {
+            cell: on_row(cols),
+            edge: on_row(cols.round()),
+            pixel: GridPixel {
+                x: (cols * f32::from(width)) as u32,
+                y: ((rows * f32::from(height)) as u32).min(bottom),
+            },
+        })
     }
 
-    fn report(
-        &self,
-        kind: GridMouseKind,
-        (cell, edge): (GridPoint, GridPoint),
-        modifiers: Modifiers,
-        cx: &mut App,
-    ) {
+    fn report(&self, kind: GridMouseKind, at: Place, modifiers: Modifiers, cx: &mut App) {
         self.on_mouse.dispatch(
             GridMouse {
                 kind,
-                cell,
-                edge,
+                cell: at.cell,
+                edge: at.edge,
+                pixel: at.pixel,
                 shift: modifiers.shift,
                 alt: modifiers.alt,
                 ctrl: modifiers.control,
@@ -123,7 +151,7 @@ impl MouseArea {
         self.tracker.update(cx, |tracker, _| {
             tracker.held.retain(|held| *held != button);
             tracker.held.push(button);
-            tracker.last = Some(at);
+            tracker.last = Some((at.cell, at.edge));
         });
         self.report(GridMouseKind::Press(button), at, event.modifiers, cx);
     }
@@ -156,8 +184,8 @@ impl MouseArea {
         };
         let last = self
             .tracker
-            .update(cx, |tracker, _| tracker.last.replace(at));
-        if last != Some(at) {
+            .update(cx, |tracker, _| tracker.last.replace((at.cell, at.edge)));
+        if last != Some((at.cell, at.edge)) {
             self.report(GridMouseKind::Move(button), at, event.modifiers, cx);
         }
     }

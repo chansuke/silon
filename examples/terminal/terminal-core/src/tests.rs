@@ -129,12 +129,24 @@ fn a_new_size_reaches_every_session_once() {
     let mut h = harness();
     h.send(TermAction::NewSession).send(TermAction::NewSession);
     h.take_effects();
-    let size = Size { cols: 80, rows: 24 };
+    let size = Size {
+        cols: 80,
+        rows: 24,
+        cell: None,
+    };
 
     h.send(TermAction::Resized(size))
         .send(TermAction::Resized(size))
-        .send(TermAction::Resized(Size { cols: 0, rows: 24 }))
-        .send(TermAction::Resized(Size { cols: 80, rows: 0 }));
+        .send(TermAction::Resized(Size {
+            cols: 0,
+            rows: 24,
+            cell: None,
+        }))
+        .send(TermAction::Resized(Size {
+            cols: 80,
+            rows: 0,
+            cell: None,
+        }));
 
     assert_eq!(h.state.size, size);
     assert_eq!(
@@ -214,7 +226,11 @@ fn ids_are_never_reused() {
 fn shift_page_keys_scroll_history_instead_of_reaching_the_program() {
     let mut h = harness();
     h.send(TermAction::NewSession)
-        .send(TermAction::Resized(Size { cols: 80, rows: 24 }));
+        .send(TermAction::Resized(Size {
+            cols: 80,
+            rows: 24,
+            cell: None,
+        }));
     h.take_effects();
     let shifted = |name: &str| Key {
         shift: true,
@@ -239,7 +255,11 @@ fn shift_page_keys_scroll_history_instead_of_reaching_the_program() {
 fn a_one_row_terminal_still_pages_by_one_line() {
     let mut h = harness();
     h.send(TermAction::NewSession)
-        .send(TermAction::Resized(Size { cols: 80, rows: 1 }));
+        .send(TermAction::Resized(Size {
+            cols: 80,
+            rows: 1,
+            cell: None,
+        }));
     h.take_effects();
     h.send(TermAction::Key(Key {
         shift: true,
@@ -258,6 +278,7 @@ fn press() -> Mouse {
         kind: MouseKind::Press(MouseButton::Left),
         cell: at(1, 1),
         edge: at(1, 2),
+        pixel: Pixel::default(),
         shift: false,
         alt: false,
         ctrl: false,

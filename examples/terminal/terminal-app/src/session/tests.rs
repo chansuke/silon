@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use silon_core::Mailboxes;
-use terminal_core::{Key, Mouse, MouseButton, MouseKind, Point, Size};
+use terminal_core::{Key, Mouse, MouseButton, MouseKind, Pixel, Point, Size};
 
 use super::*;
 
@@ -53,7 +53,14 @@ fn the_shell_starts_at_the_posted_size_and_its_screen_comes_back() {
     let mut stream = start(key.clone(), boxes.open(key.clone()), None);
 
     boxes
-        .post(&key, Input::Resize(Size { cols: 33, rows: 7 }))
+        .post(
+            &key,
+            Input::Resize(Size {
+                cols: 33,
+                rows: 7,
+                cell: None,
+            }),
+        )
         .unwrap();
     let seen = collect_until(&mut stream, |a| shows(a, "ready"));
 
@@ -99,6 +106,7 @@ fn the_selected_text_comes_back_when_asked_for() {
             kind,
             cell: at(col),
             edge: at(col),
+            pixel: Pixel::default(),
             shift: false,
             alt: false,
             ctrl: false,
@@ -137,6 +145,7 @@ fn a_program_that_tracks_the_mouse_reads_its_events() {
                 kind: MouseKind::Press(MouseButton::Left),
                 cell: at,
                 edge: at,
+                pixel: Pixel::default(),
                 shift: false,
                 alt: false,
                 ctrl: false,

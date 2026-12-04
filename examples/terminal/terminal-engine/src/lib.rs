@@ -8,7 +8,9 @@ use ghostty_vt::render::{CellIterator, RenderState, RowIterator};
 use ghostty_vt::screen::{CellWide, Screen as ScreenKind};
 use ghostty_vt::style::{RgbColor, Underline};
 use ghostty_vt::terminal::{Event, Mode, Options, ScrollViewport, Terminal};
-use terminal_core::{Key, Mouse, MouseButton, MouseKind, Point, Rgb, Screen, Size, Span};
+use terminal_core::{
+    CellPixels, Key, Mouse, MouseButton, MouseKind, Point, Rgb, Screen, Size, Span,
+};
 
 use mouse::MouseReports;
 use selection::Selection;
@@ -38,6 +40,8 @@ pub struct Engine {
     event: key::Event,
     mouse: MouseReports,
     selection: Option<Selection>,
+    /// The cell size the view last reported.
+    cell: Option<CellPixels>,
 }
 
 fn content_color(color: RgbColor) -> Rgb {
@@ -46,7 +50,7 @@ fn content_color(color: RgbColor) -> Rgb {
 
 impl Engine {
     pub fn new(size: Size) -> Result<Self, Error> {
-        Ok(Self {
+        let mut engine = Self {
             terminal: Terminal::new(Options {
                 cols: size.cols.max(1),
                 rows: size.rows.max(1),
@@ -59,7 +63,10 @@ impl Engine {
             event: key::Event::new()?,
             mouse: MouseReports::new()?,
             selection: None,
-        })
+            cell: None,
+        };
+        engine.resize(size)?;
+        Ok(engine)
     }
 
     /// Feeds the program's output and returns what it asked for.
@@ -78,8 +85,16 @@ impl Engine {
     }
 
     pub fn resize(&mut self, size: Size) -> Result<(), Error> {
-        self.terminal
-            .resize(size.cols.max(1), size.rows.max(1), 0, 0)
+        self.cell = size.cell;
+        // Without a cell size, size queries get zero pixels, which means
+        // unknown, as in the window size.
+        let (width, height) = size.cell.map_or((0, 0), |cell| (cell.width, cell.height));
+        self.terminal.resize(
+            size.cols.max(1),
+            size.rows.max(1),
+            width.into(),
+            height.into(),
+        )
     }
 
     /// Scrolls `lines`, up when negative. Full-screen programs (the
@@ -168,7 +183,7 @@ impl Engine {
     /// Takes what the mouse did. A program that tracks the mouse gets the
     /// bytes returned; otherwise it selects text and scrolls.
     pub fn mouse(&mut self, mouse: &Mouse) -> Result<Vec<u8>, Error> {
-        if let Some(bytes) = self.mouse.encode(&self.terminal, mouse)? {
+        if let Some(bytes) = self.mouse.encode(&self.terminal, mouse, self.cell)? {
             if matches!(mouse.kind, MouseKind::Press(_)) {
                 self.selection = None;
             }

@@ -6,8 +6,8 @@ use silon_ui::{
     Tone,
 };
 use terminal_core::{
-    Key, Mouse, MouseButton, MouseKind, Point, Screen, Session, Size, TermAction, TermState,
-    Terminal,
+    CellPixels, Key, Mouse, MouseButton, MouseKind, Pixel, Point, Screen, Session, Size,
+    TermAction, TermState, Terminal,
 };
 
 pub struct TermView;
@@ -162,9 +162,36 @@ fn mouse(mouse: GridMouse) -> TermAction {
         },
         cell: screen_point(mouse.cell),
         edge: screen_point(mouse.edge),
+        pixel: Pixel {
+            x: mouse.pixel.x,
+            y: mouse.pixel.y,
+        },
         shift: mouse.shift,
         alt: mouse.alt,
         ctrl: mouse.ctrl,
+    })
+}
+
+/// The grid the screen was made for. Until the cell size is known, it is
+/// zero, so the grid reports it.
+fn grid_size(size: Size) -> GridSize {
+    let (cell_width, cell_height) = size.cell.map_or((0, 0), |cell| (cell.width, cell.height));
+    GridSize {
+        cols: size.cols,
+        rows: size.rows,
+        cell_width,
+        cell_height,
+    }
+}
+
+fn resized(size: GridSize) -> TermAction {
+    TermAction::Resized(Size {
+        cols: size.cols,
+        rows: size.rows,
+        cell: Some(CellPixels {
+            width: size.cell_width,
+            height: size.cell_height,
+        }),
     })
 }
 
@@ -177,10 +204,7 @@ fn screen(state: &TermState, dispatcher: &Dispatcher<TermAction>) -> KeyCapture 
             .unwrap_or_default(),
     )
     .caret(&caret)
-    .fit(
-        (state.size.cols, state.size.rows),
-        dispatcher.map(|(cols, rows): GridSize| TermAction::Resized(Size { cols, rows })),
-    )
+    .fit(grid_size(state.size), dispatcher.map(resized))
     .on_mouse(
         "screen-mouse",
         state.active_session().is_some_and(|s| s.screen.hover),

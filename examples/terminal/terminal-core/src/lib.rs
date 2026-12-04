@@ -97,6 +97,10 @@ pub struct Mouse {
     pub cell: Point,
     /// The nearest place between two cells, where a selection would end.
     pub edge: Point,
+    /// The pointer in pixels, for programs that ask for pixels. It is used
+    /// only when it is inside `cell`.
+    #[serde(default)]
+    pub pixel: Pixel,
     #[serde(default)]
     pub shift: bool,
     #[serde(default)]
@@ -105,11 +109,14 @@ pub struct Mouse {
     pub ctrl: bool,
 }
 
-/// Columns and rows of the terminal grid.
+/// Columns and rows of the terminal grid, and the size of a cell when it
+/// is known. Programs that work in pixels need the cell size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Size {
     pub cols: u16,
     pub rows: u16,
+    #[serde(default)]
+    pub cell: Option<CellPixels>,
 }
 
 impl Default for Size {
@@ -117,8 +124,24 @@ impl Default for Size {
         Self {
             cols: 100,
             rows: 30,
+            cell: None,
         }
     }
+}
+
+/// The width and height of one cell in whole pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CellPixels {
+    pub width: u16,
+    pub height: u16,
+}
+
+/// A place on the grid in pixels, from its top left. Its cell is the
+/// pixel divided by [`CellPixels`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Pixel {
+    pub x: u32,
+    pub y: u32,
 }
 
 /// One key press, as plain data. The session encodes it for the program,
