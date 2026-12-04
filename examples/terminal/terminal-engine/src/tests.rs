@@ -534,9 +534,14 @@ fn a_program_that_asks_for_pixels_gets_them_and_the_cell_size() {
     // An event that gives only its cell, as an agent may send, reports
     // the middle of that cell. Pixels count from 1, as cells do.
     let only_cell = mouse(MouseKind::Release(LEFT), 1, 4);
+    // So does a pixel past the cell.
+    let past_cell = Mouse {
+        pixel: Pixel { x: 55, y: 33 },
+        ..mouse(MouseKind::Press(LEFT), 1, 4)
+    };
     assert_eq!(
-        sent(&mut e, &[pressed, only_cell]).replace('\x1b', ""),
-        "[<0;48;34M[<0;46;31m"
+        sent(&mut e, &[pressed, only_cell, past_cell]).replace('\x1b', ""),
+        "[<0;48;34M[<0;46;31m[<0;46;34M"
     );
 
     // Cells are still reported as cells.
