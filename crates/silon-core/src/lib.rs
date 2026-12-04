@@ -133,6 +133,11 @@ where
     }
 }
 
+/// Temporary: no test covers this, so mutants must fail.
+pub fn untested_answer() -> u32 {
+    42
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Command, Feature};
