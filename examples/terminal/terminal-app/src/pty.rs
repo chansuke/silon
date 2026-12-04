@@ -24,11 +24,13 @@ pub struct Pty {
 }
 
 fn winsize(size: Size) -> Winsize {
+    // Zero when the cell size is not known.
+    let (width, height) = size.cell.map_or((0, 0), |cell| (cell.width, cell.height));
     Winsize {
         ws_row: size.rows,
         ws_col: size.cols,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
+        ws_xpixel: size.cols.saturating_mul(width),
+        ws_ypixel: size.rows.saturating_mul(height),
     }
 }
 
@@ -155,6 +157,8 @@ impl Drop for Pty {
 mod tests {
     use std::io::{Read, Write};
 
+    use terminal_core::CellPixels;
+
     use super::*;
 
     fn read_until(reader: &mut File, needle: &str) -> String {
@@ -177,7 +181,11 @@ mod tests {
 
     #[test]
     fn the_program_sees_a_terminal_of_the_given_size() {
-        let size = Size { cols: 77, rows: 11 };
+        let size = Size {
+            cols: 77,
+            rows: 11,
+            cell: None,
+        };
         let pty = Pty::spawn(&sh("stty size; tty -s && echo tty"), size, None).unwrap();
 
         let output = read_until(&mut pty.reader().unwrap(), "tty");
@@ -193,12 +201,33 @@ mod tests {
             None,
         )
         .unwrap();
-        pty.resize(Size { cols: 40, rows: 5 }).unwrap();
+        pty.resize(Size {
+            cols: 40,
+            rows: 5,
+            cell: None,
+        })
+        .unwrap();
         pty.writer().unwrap().write_all(b"hello\r").unwrap();
 
         let output = read_until(&mut pty.reader().unwrap(), "5 40");
 
         assert!(output.contains("got:hello"), "{output:?}");
+    }
+
+    #[test]
+    fn the_window_size_has_pixels_once_the_cell_size_is_known() {
+        let mut size = Size {
+            cols: 20,
+            rows: 5,
+            cell: None,
+        };
+        let pixels = |w: Winsize| (w.ws_col, w.ws_row, w.ws_xpixel, w.ws_ypixel);
+        assert_eq!(pixels(winsize(size)), (20, 5, 0, 0));
+        size.cell = Some(CellPixels {
+            width: 10,
+            height: 20,
+        });
+        assert_eq!(pixels(winsize(size)), (20, 5, 200, 100));
     }
 
     #[test]

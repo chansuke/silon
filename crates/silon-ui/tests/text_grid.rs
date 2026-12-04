@@ -14,17 +14,25 @@ struct Grid;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct GridState {
-    size: GridSize,
+    size: (u16, u16),
+    cell: (u16, u16),
     reports: u32,
     hover: bool,
     mouse: Vec<String>,
+    pixels: Vec<(u32, u32)>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 enum GridAction {
-    Fits(u16, u16),
+    Fits(GridFit),
     Hover,
-    Mouse(String),
+    Mouse(String, (u32, u32)),
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+struct GridFit {
+    size: (u16, u16),
+    cell: (u16, u16),
 }
 
 impl Feature for Grid {
@@ -35,12 +43,16 @@ impl Feature for Grid {
 
     fn update(state: &mut GridState, action: GridAction) -> Command<Self::Effect> {
         match action {
-            GridAction::Fits(cols, rows) => {
-                state.size = (cols, rows);
+            GridAction::Fits(GridFit { size, cell }) => {
+                state.size = size;
+                state.cell = cell;
                 state.reports += 1;
             }
             GridAction::Hover => state.hover = true,
-            GridAction::Mouse(event) => state.mouse.push(event),
+            GridAction::Mouse(event, pixel) => {
+                state.mouse.push(event);
+                state.pixels.push(pixel);
+            }
         }
         Command::none()
     }
@@ -63,14 +75,24 @@ impl FeatureView<Grid> for GridView {
         };
         TextGrid::new(vec![line("hello"), line("日本")])
             .fit(
-                state.size,
-                dispatcher.map(|(cols, rows): GridSize| GridAction::Fits(cols, rows)),
+                GridSize {
+                    cols: state.size.0,
+                    rows: state.size.1,
+                    cell_width: state.cell.0,
+                    cell_height: state.cell.1,
+                },
+                dispatcher.map(|size: GridSize| {
+                    GridAction::Fits(GridFit {
+                        size: (size.cols, size.rows),
+                        cell: (size.cell_width, size.cell_height),
+                    })
+                }),
             )
             .on_mouse("grid", state.hover, dispatcher.map(describe))
     }
 }
 
-/// The event, the cell it is over and the nearest edge.
+/// The event, the cell it is over and the nearest edge, and the pixel.
 fn describe(mouse: GridMouse) -> GridAction {
     let kind = match mouse.kind {
         GridMouseKind::Press(button) => format!("press {button:?}"),
@@ -80,10 +102,13 @@ fn describe(mouse: GridMouse) -> GridAction {
     };
     let shift = if mouse.shift { " shift" } else { "" };
     let (cell, edge) = (mouse.cell, mouse.edge);
-    GridAction::Mouse(format!(
-        "{kind} {}:{} {}:{}{shift}",
-        cell.row, cell.col, edge.row, edge.col
-    ))
+    GridAction::Mouse(
+        format!(
+            "{kind} {}:{} {}:{}{shift}",
+            cell.row, cell.col, edge.row, edge.col
+        ),
+        (mouse.pixel.x, mouse.pixel.y),
+    )
 }
 
 type GridStore = Store<Grid, NoEffects>;
@@ -113,6 +138,8 @@ fn the_size_that_fits_is_reported_once(cx: &mut TestAppContext) {
     let state = store.read_with(cx, |store, _| store.state().clone());
     let (cols, rows) = state.size;
     assert!(cols > 1 && rows > 1, "reported {:?}", state.size);
+    // 8.4px by 18px, as `place` says, in whole pixels.
+    assert_eq!(state.cell, (8, 18));
     assert_eq!(state.reports, 1);
 }
 
@@ -183,6 +210,22 @@ fn cells_go_on_past_the_end_of_a_line_and_stop_at_the_last_row(cx: &mut TestAppC
             "press Left 1:0 1:0",
         ]
     );
+}
+
+#[gpui::test]
+fn pixels_count_whole_pixels_per_cell_and_stay_in_the_cell(cx: &mut TestAppContext) {
+    let (store, cx) = open(cx);
+    // 13px is 1.55 cells of 8.4px, so 12px in cells of 8px: still cell 1.
+    cx.simulate_mouse_down(place(13., 0.), MouseButton::Left, Modifiers::none());
+    // Below the grid, so on the last row, at its bottom pixel.
+    cx.simulate_mouse_down(place(1., 5.), MouseButton::Right, Modifiers::none());
+
+    assert_eq!(
+        events(&store, cx),
+        ["press Left 0:1 0:2", "press Right 1:0 1:0"]
+    );
+    let pixels = store.read_with(cx, |store, _| store.state().pixels.clone());
+    assert_eq!(pixels, [(12, 9), (0, 35)]);
 }
 
 #[gpui::test]

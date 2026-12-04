@@ -13,7 +13,7 @@ use crate::{Caret, Theme};
 
 mod mouse;
 
-pub use mouse::{GridButton, GridMouse, GridMouseKind};
+pub use mouse::{GridButton, GridMouse, GridMouseKind, GridPixel};
 use mouse::{MouseArea, Tracker};
 
 /// A color that comes with the content, such as a terminal's SGR colors,
@@ -65,8 +65,15 @@ pub struct TextGrid {
     selection: Option<(GridPoint, GridPoint)>,
 }
 
-/// Columns and rows of a grid.
-pub type GridSize = (u16, u16);
+/// Columns and rows of a grid, and the size of a cell in whole pixels,
+/// which programs that work in pixels need.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridSize {
+    pub cols: u16,
+    pub rows: u16,
+    pub cell_width: u16,
+    pub cell_height: u16,
+}
 
 /// A cell, or the place on its left, depending on the use. Both numbers
 /// are zero-based.
@@ -84,6 +91,14 @@ struct Fit {
 /// Line height as a multiple of the font size.
 const LINE_HEIGHT: f32 = 1.3;
 
+/// The width and height of `cell` rounded to whole pixels, at least one
+/// each.
+fn whole_pixels(cell: gpui::Size<Pixels>) -> (u16, u16) {
+    // Saturates: NaN becomes 0, huge values u16::MAX.
+    let whole = |length: Pixels| (f32::from(length).round() as u16).max(1);
+    (whole(cell.width), whole(cell.height))
+}
+
 /// The columns and rows of `cell` that fit in `bounds`, at least one each.
 fn cells_in(bounds: Bounds<Pixels>, cell: gpui::Size<Pixels>) -> GridSize {
     let count = |space: Pixels, step: Pixels| {
@@ -91,10 +106,13 @@ fn cells_in(bounds: Bounds<Pixels>, cell: gpui::Size<Pixels>) -> GridSize {
         // Saturates: NaN becomes 0, huge values u16::MAX.
         (n as u16).max(1)
     };
-    (
-        count(bounds.size.width, cell.width),
-        count(bounds.size.height, cell.height),
-    )
+    let (cell_width, cell_height) = whole_pixels(cell);
+    GridSize {
+        cols: count(bounds.size.width, cell.width),
+        rows: count(bounds.size.height, cell.height),
+        cell_width,
+        cell_height,
+    }
 }
 
 impl TextGrid {
@@ -537,15 +555,31 @@ mod tests {
             origin: gpui::point(px(0.), px(0.)),
             size: gpui::size(px(w), px(h)),
         };
-        let cell = gpui::size(px(8.), px(18.));
+        let cell = gpui::size(px(8.4), px(18.));
+        let cells = |bounds, cell| {
+            let GridSize { cols, rows, .. } = cells_in(bounds, cell);
+            (cols, rows)
+        };
 
-        assert_eq!(cells_in(bounds(800., 540.), cell), (100, 30));
-        assert_eq!(cells_in(bounds(807.9, 557.), cell), (100, 30));
-        assert_eq!(cells_in(bounds(3., 0.), cell), (1, 1));
+        assert_eq!(cells(bounds(840., 540.), cell), (100, 30));
+        assert_eq!(cells(bounds(848.3, 557.), cell), (100, 30));
+        assert_eq!(cells(bounds(3., 0.), cell), (1, 1));
         assert_eq!(
-            cells_in(bounds(800., 540.), gpui::size(px(0.), px(0.))),
+            cells(bounds(800., 540.), gpui::size(px(0.), px(0.))),
             (800, 540)
         );
+    }
+
+    #[test]
+    fn cells_have_a_size_in_whole_pixels() {
+        let bounds = Bounds {
+            origin: gpui::point(px(0.), px(0.)),
+            size: gpui::size(px(840.), px(540.)),
+        };
+        let size = cells_in(bounds, gpui::size(px(8.4), px(18.6)));
+
+        assert_eq!((size.cell_width, size.cell_height), (8, 19));
+        assert_eq!(whole_pixels(gpui::size(px(0.2), px(0.))), (1, 1));
     }
 
     #[gpui::test]
