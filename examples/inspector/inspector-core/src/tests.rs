@@ -10,7 +10,11 @@ fn get(path: &str) -> Request {
 }
 
 fn entry(seq: u64, action: Value) -> Entry {
-    Entry { seq, action }
+    Entry {
+        seq,
+        action,
+        effects: None,
+    }
 }
 
 fn history(base: Value, first: u64, actions: &[Value]) -> Value {

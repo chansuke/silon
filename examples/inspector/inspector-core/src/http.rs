@@ -17,7 +17,7 @@ pub const MAX_RESPONSE: usize = 67_108_864;
 
 const MAX_HEADERS: usize = 64;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum Request {
     Get(String),
     Post(String, Value),

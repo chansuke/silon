@@ -22,7 +22,7 @@ enum Typed {
 impl Feature for Typing {
     type State = Vec<String>;
     type Action = Typed;
-    type Effect = std::convert::Infallible;
+    type Effect = silon_core::NoEffect;
     type Subscription = std::convert::Infallible;
 
     fn update(log: &mut Vec<String>, typed: Typed) -> Command<Self::Effect> {

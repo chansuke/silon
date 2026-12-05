@@ -329,7 +329,7 @@ pub enum HerdAction {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum HerdEffect {
     /// Pastes `text` into `terminal` and presses Enter.
     Send {
@@ -344,7 +344,7 @@ pub enum HerdEffect {
 }
 
 /// The streams the dashboard keeps open.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Stream {
     /// Every terminal and every change to them.
     Events { socket: String, attempt: u32 },

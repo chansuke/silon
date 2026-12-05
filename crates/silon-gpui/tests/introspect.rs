@@ -139,9 +139,9 @@ fn history_records_ui_effect_and_handle_actions_from_attach(cx: &mut TestAppCont
             "dropped": 0,
             "revision": 3,
             "entries": [
-                { "seq": 0, "action": { "AddLater": 2 } },
-                { "seq": 1, "action": { "Add": 2 } },
-                { "seq": 2, "action": { "Add": 3 } },
+                { "seq": 0, "action": { "AddLater": 2 }, "effects": [2] },
+                { "seq": 1, "action": { "Add": 2 }, "effects": [] },
+                { "seq": 2, "action": { "Add": 3 }, "effects": [] },
             ],
         }))
     );
@@ -187,7 +187,7 @@ fn a_panic_in_update_is_left_for_the_next_run(cx: &mut TestAppContext) {
                 "base": 0,
                 "dropped": 0,
                 "revision": 1,
-                "entries": [{ "seq": 0, "action": { "Add": 2 } }],
+                "entries": [{ "seq": 0, "action": { "Add": 2 }, "effects": [] }],
             },
             "panicked": { "action": "Fail", "message": "cannot add" },
         }))
@@ -216,7 +216,7 @@ fn history_keeps_the_last_capacity_actions(cx: &mut TestAppContext) {
     );
     assert_eq!(
         history["entries"][0],
-        json!({ "seq": 3, "action": { "Add": 4 } })
+        json!({ "seq": 3, "action": { "Add": 4 }, "effects": [] })
     );
 
     let replayed = cx
@@ -281,7 +281,10 @@ fn a_wait_ends_when_the_history_changes_or_the_store_is_gone(cx: &mut TestAppCon
         .block_test(handle.get_history())
         .unwrap();
     assert_eq!(history["revision"], json!(2));
-    assert_eq!(history["entries"], json!([{ "seq": 0, "action": 1 }]));
+    assert_eq!(
+        history["entries"],
+        json!([{ "seq": 0, "action": 1, "effects": [] }])
+    );
 
     let gone = wait(2);
     cx.run_until_parked();

@@ -11,13 +11,14 @@ workspace = true
 
 [features]
 ## Lets external agents read state and dispatch actions over HTTP.
-introspect = ["dep:silon-introspect", "dep:schemars", "dep:serde_json", "dep:tokio"]
+introspect = ["dep:silon-introspect", "dep:schemars", "dep:serde", "dep:serde_json", "dep:tokio"]
 
 [dependencies]
 futures.workspace = true
 gpui.workspace = true
 silon-core.workspace = true
 schemars = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 silon-introspect = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["sync"] }

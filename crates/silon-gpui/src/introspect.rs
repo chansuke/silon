@@ -22,6 +22,9 @@ impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
     /// From now on the store records every dispatched action, keeping the
     /// last [`HISTORY_CAPACITY`](crate::HISTORY_CAPACITY) of them for `GetHistory` and `Replay`.
     ///
+    /// Each action is recorded with the effects it emitted, which is why they
+    /// must serialize.
+    ///
     /// If `update` panics, the store leaves its history and the action at
     /// [`crash_file`](crate::crash_file) before the panic goes on. The next
     /// run takes it from there and serves it as [`StoreHandle::crash`].
@@ -29,7 +32,10 @@ impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
         &mut self,
         name: impl Into<String>,
         cx: &mut Context<Self>,
-    ) -> StoreHandle {
+    ) -> StoreHandle
+    where
+        F::Effect: serde::Serialize,
+    {
         let name = name.into();
         let mut history = match self.history.take() {
             Some(history) => history,

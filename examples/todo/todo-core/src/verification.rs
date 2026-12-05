@@ -20,7 +20,7 @@ fn ids_are_valid(state: &TodoState) -> bool {
 
 /// Asserts that `cmd` is `Command::None` and skips its recursive `Drop` glue
 /// (which is a no-op for `Command::None`).
-fn assert_no_effects(cmd: Command<std::convert::Infallible>) {
+fn assert_no_effects(cmd: Command<silon_core::NoEffect>) {
     assert!(matches!(cmd, Command::None));
     std::mem::forget(cmd);
 }

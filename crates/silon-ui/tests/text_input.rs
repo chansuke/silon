@@ -28,7 +28,7 @@ enum NoteAction {
 impl Feature for Note {
     type State = NoteState;
     type Action = NoteAction;
-    type Effect = std::convert::Infallible;
+    type Effect = silon_core::NoEffect;
     type Subscription = std::convert::Infallible;
 
     fn update(state: &mut NoteState, action: NoteAction) -> Command<Self::Effect> {

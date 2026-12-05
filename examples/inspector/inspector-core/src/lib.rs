@@ -36,6 +36,10 @@ pub const MAX_RETRY: Duration = Duration::from_secs(8);
 pub struct Entry {
     pub seq: u64,
     pub action: Value,
+    /// The effects the action emitted. An app from before they were
+    /// recorded leaves them out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effects: Option<Value>,
 }
 
 /// The history of a feature, as the app serves it.
@@ -219,7 +223,7 @@ pub enum InspectorAction {
     CopyTest,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum InspectorEffect {
     /// Sends `request` to `addr` and answers with `Answered`.
     Call {

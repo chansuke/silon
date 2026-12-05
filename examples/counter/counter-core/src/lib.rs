@@ -24,7 +24,7 @@ pub enum CounterAction {
     AsyncAddCompleted(i32),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum CounterEffect {
     DelayedAdd { delta: i32, delay_ms: u64 },
 }

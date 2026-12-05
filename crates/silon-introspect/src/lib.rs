@@ -102,9 +102,10 @@ impl StoreHandle {
     }
 
     /// Returns the actions recorded since introspection was attached:
-    /// `{"base": state, "dropped": n, "revision": n, "entries": [{"seq": n, "action": action}]}`.
-    /// Applying the entries to `base` in order gives the current state. The
-    /// revision counts every action, even one that took the place of another.
+    /// `{"base": state, "dropped": n, "revision": n, "entries": [{"seq": n, "action": action, "effects": [effect]}]}`.
+    /// Applying the entries to `base` in order gives the current state, and
+    /// each action emits the effects listed with it. The revision counts
+    /// every action, even one that took the place of another.
     pub async fn get_history(&self) -> Result<serde_json::Value, String> {
         self.request(|reply| IntrospectionCommand::GetHistory { reply })
             .await

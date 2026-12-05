@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use serde::Serialize;
 use serde_json::{Value, json};
 use silon_core::{Feature, History};
 use tokio::sync::watch;
@@ -10,10 +11,12 @@ use tokio::sync::watch;
 /// Number of actions a store keeps before folding the oldest into the base.
 pub const HISTORY_CAPACITY: usize = 256;
 
-/// A [`History`] of actions serialized as JSON. Effects are not part of it:
-/// their follow-up actions are recorded like any other action.
+/// A [`History`] of actions serialized as JSON, each with the effects it
+/// emitted. The follow-up actions of the effects are recorded like any other.
 pub(crate) struct ActionHistory<F: Feature> {
-    history: History<F::State, Value>,
+    history: History<F::State, Logged>,
+    /// Serializes the effects of an action.
+    effects_json: fn(&[F::Effect]) -> Value,
     /// The coalesce key of the last action.
     last_key: Option<String>,
     /// How many actions were recorded, including those whose place another
@@ -42,9 +45,15 @@ impl Recorded {
     }
 }
 
+/// An action and the effects it emitted, as JSON.
+struct Logged {
+    action: Value,
+    effects: Value,
+}
+
 /// Applies an action stored as JSON. Its effects are discarded: they already
 /// ran when the action was dispatched.
-fn apply<F: Feature>(state: &mut F::State, action: &Value) -> Result<(), String> {
+fn apply<F: Feature>(state: &mut F::State, Logged { action, .. }: &Logged) -> Result<(), String> {
     let action = serde_json::from_value(action.clone())
         .map_err(|err| format!("cannot read recorded action {action}: {err}"))?;
     let _ = F::update(state, action);
@@ -52,9 +61,13 @@ fn apply<F: Feature>(state: &mut F::State, action: &Value) -> Result<(), String>
 }
 
 impl<F: Feature> ActionHistory<F> {
-    pub(crate) fn new(base: F::State) -> Self {
+    pub(crate) fn new(base: F::State) -> Self
+    where
+        F::Effect: Serialize,
+    {
         Self {
             history: History::new(base, HISTORY_CAPACITY),
+            effects_json: |effects| serde_json::to_value(effects).unwrap_or(Value::Null),
             last_key: None,
             revision: watch::Sender::new(0),
             crash_file: None,
@@ -77,13 +90,22 @@ impl<F: Feature> ActionHistory<F> {
         self.revision.subscribe()
     }
 
-    /// Records an action, given the state `current` right after it was
-    /// applied. It takes the place of the last one if both have the same
-    /// coalesce key.
-    pub(crate) fn record(&mut self, Recorded { action, key }: Recorded, current: &F::State) {
+    /// Records an action and the `effects` it emitted, given the state
+    /// `current` right after it was applied. It takes the place of the last
+    /// one if both have the same coalesce key.
+    pub(crate) fn record(
+        &mut self,
+        Recorded { action, key }: Recorded,
+        effects: &[F::Effect],
+        current: &F::State,
+    ) {
         self.revision.send_modify(|revision| *revision += 1);
         let coalesces = key.is_some() && key == self.last_key;
         self.last_key = key;
+        let action = action.map(|action| Logged {
+            action,
+            effects: (self.effects_json)(effects),
+        });
         let entry = match action {
             Ok(action) if coalesces => match self.history.replace_last(action) {
                 Ok(()) => return,
@@ -94,12 +116,14 @@ impl<F: Feature> ActionHistory<F> {
         self.history.record(entry, current, apply::<F>);
     }
 
-    /// `{"base": state, "dropped": n, "revision": n, "entries": [{"seq": n, "action": action}]}`.
+    /// `{"base": state, "dropped": n, "revision": n, "entries": [{"seq": n, "action": action, "effects": [effect]}]}`.
     pub(crate) fn to_json(&self) -> Value {
         let entries: Vec<Value> = self
             .history
             .entries()
-            .map(|(seq, action)| json!({ "seq": seq, "action": action }))
+            .map(|(seq, Logged { action, effects })| {
+                json!({ "seq": seq, "action": action, "effects": effects })
+            })
             .collect();
         json!({
             "base": serde_json::to_value(self.history.base()).unwrap_or(Value::Null),
@@ -124,7 +148,8 @@ mod tests {
     use serde::{Deserialize, Serialize};
     use silon_core::Command;
 
-    /// Appends each digit, so that the order of the actions shows in the state.
+    /// Appends each digit, so that the order of the actions shows in the
+    /// state, and emits it twice.
     struct Digits;
 
     #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -133,12 +158,12 @@ mod tests {
     impl Feature for Digits {
         type State = String;
         type Action = Push;
-        type Effect = ();
+        type Effect = u8;
         type Subscription = std::convert::Infallible;
 
-        fn update(state: &mut String, Push(digit): Push) -> Command<()> {
+        fn update(state: &mut String, Push(digit): Push) -> Command<u8> {
             state.push(char::from(b'0' + digit));
-            Command::perform(())
+            Command::batch([Command::perform(digit), Command::perform(digit)])
         }
     }
 
@@ -147,8 +172,8 @@ mod tests {
         let mut state = String::new();
         for &digit in digits {
             let action = Recorded::new::<Digits>(&Push(digit));
-            let _ = Digits::update(&mut state, Push(digit));
-            history.record(action, &state);
+            let effects = Digits::update(&mut state, Push(digit)).into_effects();
+            history.record(action, &effects, &state);
         }
         (history, state)
     }
@@ -210,7 +235,7 @@ mod tests {
         ] {
             let recorded = Recorded::new::<Slots>(&action);
             let _ = Slots::update(&mut state, action);
-            history.record(recorded, &state);
+            history.record(recorded, &[], &state);
             states.push(state.clone());
         }
 
@@ -243,13 +268,13 @@ mod tests {
     fn a_run_goes_on_after_a_restart_in_a_new_entry() {
         let mut history = ActionHistory::<Slots>::new(Default::default());
         let state = |value| ([value, 0], Vec::new());
-        history.record(Recorded::new::<Slots>(&Set(0, 1)), &state(1));
-        history.record(unserializable(Some("slot 0")), &state(2));
-        history.record(Recorded::new::<Slots>(&Set(0, 3)), &state(3));
+        history.record(Recorded::new::<Slots>(&Set(0, 1)), &[], &state(1));
+        history.record(unserializable(Some("slot 0")), &[], &state(2));
+        history.record(Recorded::new::<Slots>(&Set(0, 3)), &[], &state(3));
 
         assert_eq!(
             history.to_json()["entries"],
-            json!([{ "seq": 2, "action": { "Set": [0, 3] } }])
+            json!([{ "seq": 2, "action": { "Set": [0, 3] }, "effects": [] }])
         );
         assert_eq!(history.replay(None), Ok(state(3)));
     }
@@ -264,7 +289,10 @@ mod tests {
                 "base": "",
                 "dropped": 0,
                 "revision": 2,
-                "entries": [{ "seq": 0, "action": 1 }, { "seq": 1, "action": 2 }],
+                "entries": [
+                    { "seq": 0, "action": 1, "effects": [1, 1] },
+                    { "seq": 1, "action": 2, "effects": [2, 2] },
+                ],
             })
         );
         assert_eq!(history.replay(None), Ok(state));
@@ -279,7 +307,7 @@ mod tests {
     fn an_unserializable_action_restarts_the_history_at_the_current_state() {
         let (mut history, _) = history_of(&[1, 2]);
 
-        history.record(unserializable(None), &"129".to_string());
+        history.record(unserializable(None), &[9], &"129".to_string());
 
         assert_eq!(
             history.to_json(),
@@ -294,7 +322,7 @@ mod tests {
             action: Ok(json!("not a digit")),
             key: None,
         };
-        history.record(action, &"?".to_string());
+        history.record(action, &[], &"?".to_string());
 
         let err = history.replay(None).unwrap_err();
         assert!(

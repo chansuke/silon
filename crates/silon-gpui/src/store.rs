@@ -59,7 +59,7 @@ impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
 
         #[cfg(feature = "introspect")]
         if let (Some(history), Some(recorded)) = (&mut self.history, recorded) {
-            history.record(recorded, &self.state);
+            history.record(recorded, &effects, &self.state);
         }
 
         cx.notify();

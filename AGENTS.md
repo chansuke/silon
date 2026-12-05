@@ -35,6 +35,7 @@ All application logic MUST follow the unidirectional data flow: `Action -> updat
 - **`Action`**: MUST be an `enum` implementing `Debug + Serialize + DeserializeOwned + JsonSchema + Send + 'static`.
   - Every user interaction and async completion MUST be represented as an `Action` variant.
 - **`Effect`**: MUST be a pure data `enum` describing *what* side effect to perform (e.g., `FetchData { url: String }`), NEVER executing IO directly.
+  - MUST implement `Serialize`, so the history records the effects of each action. A feature without effects uses `silon_core::NoEffect`, not `Infallible`.
 - **`Subscription`**: MUST be a pure data value (`Clone + Eq + Hash`) naming a stream of actions (e.g., `Events { socket: PathBuf, attempt: u32 }`). Two equal values are the same stream.
 - **`subscriptions(state: &State) -> Vec<Subscription>`**: MUST be pure. The `Store` runs exactly the subscriptions this returns after every dispatch: it opens new ones and drops the ones that disappear. To reconnect after a stream ends, change the value (e.g., bump `attempt`) instead of reopening it from the runner.
 - **`coalesce_key(action: &Action) -> Option<String>`**: Optional. Gives frequent actions that overwrite each other (e.g., screen updates) a shared key, so a run of them takes one history entry. Applying two in a row MUST give the same state as applying only the second; test that.
