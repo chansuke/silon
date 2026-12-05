@@ -8,6 +8,8 @@
 //!   attach. With `after`, it answers once the history has another revision,
 //!   or with what there is after [`HISTORY_WAIT`].
 //! - `GET /replay/{name}[?through=SEQ]` replays them without changing the store.
+//! - `GET /crash/{name}` returns what the store left when `update` panicked in
+//!   the last run, or `null`.
 
 use std::net::{SocketAddr, TcpListener};
 use std::thread::JoinHandle;
@@ -39,6 +41,7 @@ pub fn router(registry: IntrospectionRegistry) -> Router {
         .route("/dispatch/{name}", post(dispatch))
         .route("/history/{name}", get(get_history))
         .route("/replay/{name}", get(replay))
+        .route("/crash/{name}", get(get_crash))
         .with_state(registry)
 }
 
@@ -164,6 +167,15 @@ async fn get_history(
     }
     let history = handle.get_history().await.map_err(ApiError::unavailable)?;
     Ok(Json(history))
+}
+
+/// What the store left when `update` panicked in the last run, or `null`.
+async fn get_crash(
+    State(registry): State<IntrospectionRegistry>,
+    Path(name): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let crash = find(&registry, &name)?.crash().cloned();
+    Ok(Json(crash.unwrap_or(Value::Null)))
 }
 
 #[derive(Deserialize)]
@@ -390,6 +402,26 @@ mod tests {
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    }
+
+    #[tokio::test]
+    async fn the_crash_of_the_last_run_is_served() {
+        let crash =
+            json!({ "history": {}, "panicked": { "action": "Increment", "message": "boom" } });
+        let registry = IntrospectionRegistry::default();
+        registry.register(fake_store("counter").with_crash(Some(crash.clone())));
+        registry.register(fake_store("calm"));
+        let app = router(registry);
+
+        assert_eq!(
+            call(app.clone(), get("/crash/counter")).await,
+            (StatusCode::OK, crash)
+        );
+        assert_eq!(
+            call(app.clone(), get("/crash/calm")).await,
+            (StatusCode::OK, Value::Null)
+        );
+        assert_eq!(call(app, get("/crash/nope")).await.0, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

@@ -21,7 +21,9 @@ first: it names each feature and gives the JSON Schema of its actions. dispatch_
 returns the state right after the action; effects such as timers finish later, as \
 actions of their own. To wait for one, call get_history, and while it is not listed, call \
 it again with the revision it returned as after. Then read get_state. get_history lists the recent actions (up to 256) \
-in order, with only the last of a run that overwrite each other, such as screen updates, and replay recomputes the state from them without changing the app.";
+in order, with only the last of a run that overwrite each other, such as screen updates, and replay recomputes the state from them without changing the app. \
+If the app crashed and was started again, get_crash gives the actions before a panic in \
+update and the action that caused it.";
 
 #[derive(Clone)]
 pub struct SilonMcp {
@@ -111,6 +113,17 @@ impl SilonMcp {
                 .append_pair("after", &after.to_string());
         }
         self.send(self.client.get(url)).await
+    }
+
+    #[tool(
+        description = "Return what a feature left when its update panicked in the app's last run: {history, panicked: {action, message}}. The history is as get_history gave it then, without the action that panicked. null if the last run did not panic there."
+    )]
+    async fn get_crash(
+        &self,
+        Parameters(FeatureParams { feature }): Parameters<FeatureParams>,
+    ) -> Result<String, String> {
+        self.send(self.client.get(self.url(&["crash", &feature])))
+            .await
     }
 
     #[tool(

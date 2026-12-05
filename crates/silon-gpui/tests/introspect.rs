@@ -1,5 +1,7 @@
 //! Checks that introspection commands go through the store on the GPUI side.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use futures::FutureExt;
 use gpui::{AppContext, TestAppContext};
 use schemars::JsonSchema;
@@ -81,6 +83,8 @@ struct Sum;
 enum SumAction {
     Add(i64),
     AddLater(i64),
+    /// Panics, as a bug in `update` would.
+    Fail,
 }
 
 impl Feature for Sum {
@@ -96,6 +100,7 @@ impl Feature for Sum {
                 Command::none()
             }
             SumAction::AddLater(n) => Command::perform(n),
+            SumAction::Fail => panic!("cannot add"),
         }
     }
 }
@@ -156,6 +161,38 @@ fn history_records_ui_effect_and_handle_actions_from_attach(cx: &mut TestAppCont
     );
     // Replay leaves the live store alone.
     assert_eq!(store.read_with(cx, |store, _| *store.state()), 105);
+}
+
+#[gpui::test]
+fn a_panic_in_update_is_left_for_the_next_run(cx: &mut TestAppContext) {
+    let name = "sum-that-panics";
+    std::fs::remove_file(silon_gpui::crash_file(name)).ok();
+    let store = cx.new(|cx| Store::<Sum, AddRunner>::new(0, AddRunner, cx));
+    let handle = store.update(cx, |store, cx| store.attach_introspection(name, cx));
+    assert_eq!(handle.crash(), None);
+    store.update(cx, |store, cx| store.dispatch(SumAction::Add(2), cx));
+
+    let failed = catch_unwind(AssertUnwindSafe(|| {
+        store.update(cx, |store, cx| store.dispatch(SumAction::Fail, cx));
+    }));
+    assert!(failed.is_err(), "the panic goes on");
+
+    // The next run of the app.
+    let store = cx.new(|cx| Store::<Sum, AddRunner>::new(0, AddRunner, cx));
+    let handle = store.update(cx, |store, cx| store.attach_introspection(name, cx));
+    assert_eq!(
+        handle.crash(),
+        Some(&json!({
+            "history": {
+                "base": 0,
+                "dropped": 0,
+                "revision": 1,
+                "entries": [{ "seq": 0, "action": { "Add": 2 } }],
+            },
+            "panicked": { "action": "Fail", "message": "cannot add" },
+        }))
+    );
+    assert!(!silon_gpui::crash_file(name).exists(), "it is served once");
 }
 
 #[gpui::test]

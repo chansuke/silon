@@ -56,7 +56,15 @@ fn counter_store() -> StoreHandle {
             }
         }
     });
-    StoreHandle::new("counter", tx, revisions)
+    StoreHandle::new("counter", tx, revisions).with_crash(Some(crash()))
+}
+
+/// What the counter left when it panicked in its last run.
+fn crash() -> serde_json::Value {
+    json!({
+        "history": { "base": 0, "dropped": 0, "revision": 1, "entries": [{ "seq": 0, "action": "Increment" }] },
+        "panicked": { "action": "Increment", "message": "too many" },
+    })
 }
 
 /// Serves the router on a free loopback port and returns its URL.
@@ -194,6 +202,7 @@ async fn initialize_negotiates_and_lists_the_tools() {
         names,
         [
             "dispatch_action",
+            "get_crash",
             "get_history",
             "get_state",
             "list_features",
@@ -237,6 +246,11 @@ async fn tools_forward_to_the_app() {
         parse(&text)["entries"][1],
         json!({ "seq": 1, "action": "Increment" })
     );
+
+    let (_, text) = client
+        .call("get_crash", json!({ "feature": "counter" }))
+        .await;
+    assert_eq!(parse(&text), crash());
 
     let (_, text) = client.call("replay", json!({ "feature": "counter" })).await;
     assert_eq!(

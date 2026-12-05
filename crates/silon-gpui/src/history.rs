@@ -1,6 +1,8 @@
 //! The actions a [`Store`](crate::Store) has dispatched since introspection
 //! was attached, stored as JSON so that agents can read and replay them.
 
+use std::path::PathBuf;
+
 use serde_json::{Value, json};
 use silon_core::{Feature, History};
 use tokio::sync::watch;
@@ -17,6 +19,8 @@ pub(crate) struct ActionHistory<F: Feature> {
     /// How many actions were recorded, including those whose place another
     /// took. Wakes whoever waits for a change.
     revision: watch::Sender<u64>,
+    /// Where to leave the history if `update` panics.
+    pub(crate) crash_file: Option<PathBuf>,
 }
 
 /// An action as the history stores it, taken before it is applied.
@@ -31,6 +35,10 @@ impl Recorded {
             action: serde_json::to_value(action),
             key: F::coalesce_key(action),
         }
+    }
+
+    pub(crate) fn action(&self) -> Option<&Value> {
+        self.action.as_ref().ok()
     }
 }
 
@@ -49,6 +57,19 @@ impl<F: Feature> ActionHistory<F> {
             history: History::new(base, HISTORY_CAPACITY),
             last_key: None,
             revision: watch::Sender::new(0),
+            crash_file: None,
+        }
+    }
+
+    /// Leaves the history and `action`, during which `update` panicked with
+    /// `message`, for the next run.
+    pub(crate) fn leave_crash(&self, action: Option<&Value>, message: &str) {
+        if let Some(path) = &self.crash_file {
+            let record = json!({
+                "history": self.to_json(),
+                "panicked": { "action": action, "message": message },
+            });
+            crate::crash::leave(path, &record);
         }
     }
 
