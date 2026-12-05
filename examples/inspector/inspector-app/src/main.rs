@@ -58,10 +58,13 @@ fn main() {
     });
 }
 
-// An app that answers late because nothing has changed is not lost.
+// An app that answers late because nothing has changed is not lost, even
+// if its main thread then takes as long as it may to give the history.
 #[cfg(feature = "introspect")]
-const _: () =
-    assert!(silon_introspect::HISTORY_WAIT.as_secs() < inspector_core::CHANGE_TIMEOUT.as_secs());
+const _: () = assert!(
+    silon_introspect::HISTORY_WAIT.as_secs() + silon_introspect::ANSWER_WAIT.as_secs()
+        < inspector_core::CHANGE_TIMEOUT.as_secs()
+);
 
 #[cfg(feature = "introspect")]
 fn start_introspection(store: &gpui::Entity<InspectorStore>, cx: &mut App) {

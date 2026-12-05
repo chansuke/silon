@@ -44,6 +44,9 @@ fn counter_store() -> StoreHandle {
                     });
                     reply.send(history).ok();
                 }
+                IntrospectionCommand::Ping { reply } => {
+                    reply.send(()).ok();
+                }
                 IntrospectionCommand::Replay { through, reply } => {
                     let state = through.map_or(count, |seq| seq + 1);
                     let replayed = json!({
