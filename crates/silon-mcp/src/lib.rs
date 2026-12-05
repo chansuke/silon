@@ -101,7 +101,7 @@ impl SilonMcp {
     }
 
     #[tool(
-        description = "Return the recent actions of a feature (up to 256), oldest first: {base, dropped, revision, entries: [{seq, action}]}. Applying the entries to base gives the current state. With `after`, it answers as soon as the history has another revision, or unchanged after 10 seconds."
+        description = "Return the recent actions of a feature (up to 256), oldest first: {base, dropped, revision, entries: [{seq, action, effects}]}. Applying the entries to base gives the current state, and each action emits the effects listed with it. With `after`, it answers as soon as the history has another revision, or unchanged after 10 seconds."
     )]
     async fn get_history(
         &self,
