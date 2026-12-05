@@ -1,11 +1,14 @@
 //! Serves [`IntrospectionCommand`]s for a [`Store`] on the GPUI main thread.
 
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
 use gpui::Context;
 use silon_core::Feature;
 use silon_introspect::{IntrospectionCommand, StoreHandle};
 use tokio::sync::mpsc;
 
-use crate::history::ActionHistory;
+use crate::crash;
+use crate::history::{ActionHistory, Recorded};
 use crate::{AppEffectRunner, Store};
 
 impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
@@ -18,15 +21,23 @@ impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
     ///
     /// From now on the store records every dispatched action, keeping the
     /// last [`HISTORY_CAPACITY`](crate::HISTORY_CAPACITY) of them for `GetHistory` and `Replay`.
+    ///
+    /// If `update` panics, the store leaves its history and the action at
+    /// [`crash_file`](crate::crash_file) before the panic goes on. The next
+    /// run takes it from there and serves it as [`StoreHandle::crash`].
     pub fn attach_introspection(
         &mut self,
         name: impl Into<String>,
         cx: &mut Context<Self>,
     ) -> StoreHandle {
-        let history = match self.history.take() {
+        let name = name.into();
+        let mut history = match self.history.take() {
             Some(history) => history,
             None => ActionHistory::new(self.state().clone()),
         };
+        let crash_file = crash::crash_file(&name);
+        let last_crash = crash::take(&crash_file);
+        history.crash_file = Some(crash_file);
         let revisions = self.history.insert(history).revisions();
         let (tx, mut rx) = mpsc::unbounded_channel();
         cx.spawn(async move |this, cx| {
@@ -40,7 +51,27 @@ impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
             }
         })
         .detach();
-        StoreHandle::new(name, tx, revisions)
+        StoreHandle::new(name, tx, revisions).with_crash(last_crash)
+    }
+
+    /// Runs `update`. If it panics, leaves the history and `recorded` for
+    /// the next run, then lets the panic go on.
+    pub(crate) fn update_leaving_crash(
+        &mut self,
+        action: F::Action,
+        recorded: Option<&Recorded>,
+    ) -> Vec<F::Effect> {
+        let state = &mut self.state;
+        match catch_unwind(AssertUnwindSafe(|| F::update(state, action))) {
+            Ok(command) => command.into_effects(),
+            Err(payload) => {
+                if let Some(history) = &self.history {
+                    let action = recorded.and_then(Recorded::action);
+                    history.leave_crash(action, &crash::message(payload.as_ref()));
+                }
+                resume_unwind(payload)
+            }
+        }
     }
 
     fn answer(&mut self, command: IntrospectionCommand, cx: &mut Context<Self>) {

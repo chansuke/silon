@@ -69,6 +69,9 @@ curl -X POST http://127.0.0.1:3737/dispatch/counter -H 'Content-Type: applicatio
 curl 'http://127.0.0.1:3737/replay/counter?through=3'
 ```
 
+If `update` panics, the app writes its history and the action to a file in the
+temporary directory. The next run serves them at `/crash/counter`.
+
 To use it from an agent, register `silon-mcp`, for example with Claude Code:
 
 ```sh

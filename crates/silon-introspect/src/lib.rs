@@ -43,6 +43,7 @@ pub struct StoreHandle {
     name: Arc<str>,
     tx: mpsc::UnboundedSender<IntrospectionCommand>,
     revision: watch::Receiver<u64>,
+    crash: Option<Arc<serde_json::Value>>,
 }
 
 impl StoreHandle {
@@ -57,7 +58,21 @@ impl StoreHandle {
             name: name.into().into(),
             tx,
             revision,
+            crash: None,
         }
+    }
+
+    /// Adds what the store left when `update` panicked in the last run:
+    /// `{"history": history, "panicked": {"action": action, "message": text}}`,
+    /// with the history as [`get_history`](Self::get_history) gave it then.
+    pub fn with_crash(mut self, crash: Option<serde_json::Value>) -> Self {
+        self.crash = crash.map(Arc::new);
+        self
+    }
+
+    /// What the store left when `update` panicked in the last run, if it did.
+    pub fn crash(&self) -> Option<&serde_json::Value> {
+        self.crash.as_deref()
     }
 
     pub fn name(&self) -> &str {

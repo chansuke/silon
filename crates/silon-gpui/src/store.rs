@@ -9,7 +9,7 @@ use crate::AppEffectRunner;
 
 /// Owns a feature's state and is the only place where it changes.
 pub struct Store<F: Feature, R: AppEffectRunner<F>> {
-    state: F::State,
+    pub(crate) state: F::State,
     runner: R,
     /// The running subscriptions. Dropping an entry's task stops its stream.
     subscriptions: HashMap<F::Subscription, Task<()>>,
@@ -52,6 +52,9 @@ impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
             .is_some()
             .then(|| crate::history::Recorded::new::<F>(&action));
 
+        #[cfg(feature = "introspect")]
+        let effects = self.update_leaving_crash(action, recorded.as_ref());
+        #[cfg(not(feature = "introspect"))]
         let effects = F::update(&mut self.state, action).into_effects();
 
         #[cfg(feature = "introspect")]

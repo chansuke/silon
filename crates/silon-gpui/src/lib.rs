@@ -5,6 +5,8 @@
 //! subscriptions the new state asks for. [`FeatureRoot`]
 //! renders a [`FeatureView`] from the store's state.
 
+#[cfg(feature = "introspect")]
+mod crash;
 mod dispatcher;
 #[cfg(feature = "introspect")]
 mod history;
@@ -19,6 +21,8 @@ pub use root::{FeatureRoot, FeatureView};
 pub use runner::AppEffectRunner;
 pub use store::Store;
 
+#[cfg(feature = "introspect")]
+pub use crash::crash_file;
 #[cfg(feature = "introspect")]
 pub use history::HISTORY_CAPACITY;
 pub use silon_core::{Command, EffectRunner, Feature};
