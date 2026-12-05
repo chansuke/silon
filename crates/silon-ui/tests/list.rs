@@ -26,7 +26,7 @@ struct Select(usize);
 impl Feature for Rows {
     type State = Option<usize>;
     type Action = Select;
-    type Effect = std::convert::Infallible;
+    type Effect = silon_core::NoEffect;
     type Subscription = std::convert::Infallible;
 
     fn update(selected: &mut Option<usize>, Select(row): Select) -> Command<Self::Effect> {

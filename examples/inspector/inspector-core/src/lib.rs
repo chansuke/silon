@@ -219,7 +219,7 @@ pub enum InspectorAction {
     CopyTest,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum InspectorEffect {
     /// Sends `request` to `addr` and answers with `Answered`.
     Call {

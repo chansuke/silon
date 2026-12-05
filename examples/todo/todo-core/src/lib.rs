@@ -4,7 +4,7 @@ use std::convert::Infallible;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use silon_core::{Command, Feature};
+use silon_core::{Command, Feature, NoEffect};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TodoItem {
@@ -48,10 +48,10 @@ pub struct TodoFeature;
 impl Feature for TodoFeature {
     type State = TodoState;
     type Action = TodoAction;
-    type Effect = Infallible;
+    type Effect = NoEffect;
     type Subscription = Infallible;
 
-    fn update(state: &mut TodoState, action: TodoAction) -> Command<Infallible> {
+    fn update(state: &mut TodoState, action: TodoAction) -> Command<NoEffect> {
         match action {
             TodoAction::DraftChanged(text) => state.draft = text,
             TodoAction::Submit => {

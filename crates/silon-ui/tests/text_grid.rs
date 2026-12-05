@@ -38,7 +38,7 @@ struct GridFit {
 impl Feature for Grid {
     type State = GridState;
     type Action = GridAction;
-    type Effect = std::convert::Infallible;
+    type Effect = silon_core::NoEffect;
     type Subscription = std::convert::Infallible;
 
     fn update(state: &mut GridState, action: GridAction) -> Command<Self::Effect> {

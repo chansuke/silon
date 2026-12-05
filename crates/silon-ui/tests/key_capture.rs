@@ -26,7 +26,7 @@ enum Pressed {
 impl Feature for Keys {
     type State = Vec<String>;
     type Action = Pressed;
-    type Effect = std::convert::Infallible;
+    type Effect = silon_core::NoEffect;
     type Subscription = std::convert::Infallible;
 
     fn update(log: &mut Vec<String>, pressed: Pressed) -> Command<Self::Effect> {

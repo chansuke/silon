@@ -297,7 +297,7 @@ pub enum TermAction {
 }
 
 /// What the app sends into a running session.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Input {
     Key(Key),
     /// Typed text, sent as it is.
@@ -312,7 +312,7 @@ pub enum Input {
     Copy,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum TermEffect {
     Input {
         to: Pty,
@@ -323,7 +323,7 @@ pub enum TermEffect {
 }
 
 /// The program of one session, in its PTY, behind its VT emulator.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Pty {
     pub id: u32,
     pub shell: Vec<String>,

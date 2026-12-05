@@ -116,15 +116,22 @@ pub trait EffectRunner<F: Feature>: 'static {
     fn subscribe(&self, subscription: F::Subscription) -> BoxStream<'static, F::Action>;
 }
 
+/// The `Effect` of a feature that has none. Unlike
+/// [`Infallible`](std::convert::Infallible) it serializes, so the history of
+/// such a feature can record that each action emitted nothing.
+#[derive(Debug, Serialize)]
+pub enum NoEffect {}
+
 /// The runner for features without effects or subscriptions, i.e. whose
-/// `Effect` and `Subscription` are [`Infallible`](std::convert::Infallible).
+/// `Effect` is [`NoEffect`] and whose `Subscription` is
+/// [`Infallible`](std::convert::Infallible).
 pub struct NoEffects;
 
 impl<F> EffectRunner<F> for NoEffects
 where
-    F: Feature<Effect = std::convert::Infallible, Subscription = std::convert::Infallible>,
+    F: Feature<Effect = NoEffect, Subscription = std::convert::Infallible>,
 {
-    fn run(&self, effect: std::convert::Infallible) -> BoxFuture<'static, Option<F::Action>> {
+    fn run(&self, effect: NoEffect) -> BoxFuture<'static, Option<F::Action>> {
         match effect {}
     }
 

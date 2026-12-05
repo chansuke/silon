@@ -30,7 +30,7 @@ struct Up;
 impl Feature for Bump {
     type State = Counted;
     type Action = Up;
-    type Effect = std::convert::Infallible;
+    type Effect = silon_core::NoEffect;
     type Subscription = std::convert::Infallible;
 
     fn update(state: &mut Counted, Up: Up) -> Command<Self::Effect> {
