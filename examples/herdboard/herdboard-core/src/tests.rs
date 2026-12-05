@@ -829,3 +829,39 @@ mod protocols {
         assert!(exchange.take_written().is_empty());
     }
 }
+
+fn painted(terminal: &str, attempt: u32, line: &str) -> HerdAction {
+    HerdAction::Painted {
+        terminal: terminal.into(),
+        attempt,
+        screen: screen(line),
+    }
+}
+
+#[test]
+fn only_screens_of_one_attachment_coalesce() {
+    let key = |action| Herdboard::coalesce_key(&action);
+
+    assert!(key(painted("t1", 1, "a")).is_some());
+    assert_eq!(key(painted("t1", 1, "a")), key(painted("t1", 1, "b")));
+    assert_ne!(key(painted("t1", 1, "a")), key(painted("t1", 2, "a")));
+    assert_ne!(key(painted("t1", 1, "a")), key(painted("t2", 1, "a")));
+
+    assert_eq!(key(HerdAction::Reattach), None);
+    assert_eq!(key(HerdAction::DraftChanged("a".into())), None);
+}
+
+#[test]
+fn screens_that_coalesce_leave_the_state_of_the_last_one() {
+    // Of the attachment, and of another terminal, which changes nothing.
+    for address in ["t1", "t2"] {
+        let (mut both, mut last) = (
+            live(vec![terminal("t1", "live")]),
+            live(vec![terminal("t1", "live")]),
+        );
+        both.send(painted(address, 1, "a"))
+            .send(painted(address, 1, "b"));
+        last.send(painted(address, 1, "b"));
+        assert_eq!(both.state, last.state, "{address}");
+    }
+}
