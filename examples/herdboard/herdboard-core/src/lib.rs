@@ -364,6 +364,16 @@ impl Feature for Herdboard {
     type Effect = HerdEffect;
     type Subscription = Stream;
 
+    fn coalesce_key(action: &HerdAction) -> Option<String> {
+        match action {
+            // Each screen of an attachment replaces the whole one before it.
+            HerdAction::Painted {
+                terminal, attempt, ..
+            } => Some(format!("painted {attempt} {terminal}")),
+            _ => None,
+        }
+    }
+
     fn update(state: &mut HerdState, action: HerdAction) -> Command<HerdEffect> {
         match action {
             HerdAction::Snapshot {
