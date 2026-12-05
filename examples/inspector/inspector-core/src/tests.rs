@@ -935,3 +935,42 @@ fn a_crash_is_asked_for_once_per_run() {
     answer(&mut h, crashes[0].0, crash(&[json!("Go")]));
     assert_eq!(h.state.previous, None);
 }
+
+#[test]
+fn an_app_from_before_revisions_is_asked_twice_a_second() {
+    // Silon 0.1.0 lists no revision and answers `after` at once.
+    let old = |actions: &[Value]| {
+        let mut history = history(json!(0), 0, actions);
+        history.as_object_mut().unwrap().remove("revision");
+        history
+    };
+    let (mut h, id) = asking();
+    answer(&mut h, id, old(&[json!("Go")]));
+    assert_eq!(h.state.link, Link::Online);
+    let after = call(&mut h, get("/replay/one?through=0"));
+    answer(&mut h, after, json!({ "state": 1 }));
+    assert_eq!(shown(&h), Some((0, Some(json!(0)), Some(json!(1)))));
+
+    let id = follow(&mut h, 0);
+    answer(&mut h, id, old(&[json!("Go"), json!("Go")]));
+    assert_eq!(
+        pause_delay(&mut h),
+        GAP,
+        "it answers at once, so wait between asks"
+    );
+    assert_eq!(visible(&h), [0, 1]);
+    assert_eq!(h.state.previous, None, "the same run");
+}
+
+/// Takes the effects and returns the delay of the wait before the next poll.
+fn pause_delay(h: &mut Harness) -> Duration {
+    let id = pause(h);
+    let effects = h.take_effects();
+    effects
+        .iter()
+        .find_map(|effect| match effect {
+            InspectorEffect::Wait { id: wait, delay } if *wait == id => Some(*delay),
+            _ => None,
+        })
+        .expect("no wait")
+}

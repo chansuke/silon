@@ -51,6 +51,9 @@ pub struct Timeline {
     /// Actions that are no longer listed.
     pub dropped: u64,
     /// Changes with every action, also when it coalesces into the newest.
+    /// Silon 0.1.0 lists none and answers a wait for a change at once, so
+    /// it is asked again after each [`GAP`].
+    #[serde(default)]
     pub revision: u64,
 }
 
