@@ -22,9 +22,18 @@ fn history(base: Value, first: u64, actions: &[Value]) -> Value {
     json!({ "base": base, "dropped": first, "revision": revision, "entries": entries })
 }
 
-/// Takes the effects and returns the requests among them with their ids.
-/// Each must come with its time limit.
+/// Takes the effects and returns the requests among them with their ids,
+/// except for one that asks for a crash. Each must come with its time limit.
 fn calls(h: &mut Harness) -> Vec<(u64, Request)> {
+    let mut calls = all_calls(h);
+    calls.retain(
+        |(_, request)| !matches!(request, Request::Get(path) if path.starts_with("/crash/")),
+    );
+    calls
+}
+
+/// Takes the effects and returns all requests among them with their ids.
+fn all_calls(h: &mut Harness) -> Vec<(u64, Request)> {
     let effects = h.take_effects();
     effects
         .iter()
@@ -143,7 +152,23 @@ fn connecting_shows_the_first_feature_and_then_waits_for_changes() {
 
     answer(&mut h, id, history(json!(0), 0, &[]));
     let id = pause(&h);
-    assert_eq!(h.take_effects(), [InspectorEffect::Wait { id, delay: GAP }]);
+    let crash = id - 1;
+    assert_eq!(
+        h.take_effects(),
+        [
+            InspectorEffect::Call {
+                id: crash,
+                addr: "app:1".into(),
+                request: get("/crash/one"),
+            },
+            InspectorEffect::Wait {
+                id: crash,
+                delay: TIMEOUT,
+            },
+            InspectorEffect::Wait { id, delay: GAP },
+        ],
+        "the run may follow one that panicked"
+    );
     assert_eq!(h.state.moment, None);
 
     h.send(InspectorAction::Elapsed { id });
@@ -765,4 +790,144 @@ fn previews_are_cut_between_characters() {
     assert_eq!(preview(&json!("日本"), 8), "\"日本\"");
     assert_eq!(preview(&json!("日本"), 6), "\"日…");
     assert_eq!(preview(&json!(1), 0), "…");
+}
+
+/// What app `one` left when `Add 4` panicked after `actions` from 0.
+fn crash(actions: &[Value]) -> Value {
+    json!({
+        "history": history(json!(0), 0, actions),
+        "panicked": { "action": { "Add": 4 }, "message": "too many" },
+    })
+}
+
+/// Answers the request for a crash with `answer`.
+fn answer_crash(h: &mut Harness, answered: Value) {
+    let crashes: Vec<_> = all_calls(h)
+        .into_iter()
+        .filter(|(_, request)| *request == get("/crash/one"))
+        .collect();
+    assert_eq!(crashes.len(), 1, "{crashes:?}");
+    answer(h, crashes[0].0, answered);
+}
+
+fn panicked() -> Option<Panicked> {
+    Some(Panicked {
+        action: Some(json!({ "Add": 4 })),
+        message: "too many".into(),
+    })
+}
+
+#[test]
+fn a_panic_in_the_run_before_the_inspector_started_can_be_opened() {
+    let (mut h, id) = asking();
+    answer(&mut h, id, history(json!(0), 0, &[]));
+    answer_crash(&mut h, crash(&[json!("Go"), json!("Go")]));
+    let previous = h.state.previous.clone().unwrap();
+    assert_eq!((previous.open, previous.panicked), (false, panicked()));
+
+    h.send(InspectorAction::OpenPrevious);
+    assert_eq!(visible(&h), [0, 1]);
+    assert_eq!(h.state.shown_moment(), None, "its states are gone");
+
+    // A panic in the first action leaves no actions, but is still shown.
+    let (mut h, id) = asking();
+    answer(&mut h, id, history(json!(0), 0, &[]));
+    answer_crash(&mut h, crash(&[]));
+    assert_eq!(h.state.previous.clone().unwrap().panicked, panicked());
+}
+
+#[test]
+fn a_run_without_a_panic_or_an_older_app_shows_nothing_more() {
+    let (mut h, id) = asking();
+    answer(&mut h, id, history(json!(0), 0, &[]));
+    answer_crash(&mut h, Value::Null);
+    assert_eq!(h.state.previous, None);
+
+    let (mut h, id) = asking();
+    answer(&mut h, id, history(json!(0), 0, &[]));
+    let crashes = all_calls(&mut h);
+    fail(
+        &mut h,
+        crashes[0].0,
+        Failure::Refused("404 Not Found".into()),
+    );
+    assert_eq!((&h.state.previous, &h.state.link), (&None, &Link::Online));
+}
+
+#[test]
+fn a_panic_after_the_actions_seen_completes_that_run() {
+    let mut h = showing();
+    poll(&mut h, history(json!(0), 0, &[]));
+    let actions = [
+        json!("Go"),
+        json!({ "Add": 2 }),
+        json!({ "Add": 3 }),
+        json!("Go"),
+    ];
+    let mut left = crash(&[]);
+    left["history"] = history(json!(10), 4, &actions);
+    answer_crash(&mut h, left);
+
+    let previous = h.state.previous.clone().unwrap();
+    assert_eq!(previous.panicked, panicked());
+    let seqs: Vec<u64> = previous.timeline.entries.iter().map(|e| e.seq).collect();
+    assert_eq!(seqs, [4, 5, 6, 7], "the crash has the newer history");
+    assert_eq!(
+        previous.moment.unwrap().after,
+        Some(json!(60)),
+        "the loaded moment stays"
+    );
+}
+
+#[test]
+fn a_panic_of_another_run_replaces_the_previous_one_unless_it_is_open() {
+    let mut h = showing();
+    poll(&mut h, history(json!(0), 0, &[]));
+    answer_crash(&mut h, crash(&[json!("Other")]));
+    let previous = h.state.previous.clone().unwrap();
+    assert_eq!(
+        (previous.timeline.base, previous.panicked),
+        (json!(0), panicked())
+    );
+
+    let mut h = showing();
+    poll(&mut h, history(json!(0), 0, &[]));
+    h.send(InspectorAction::OpenPrevious);
+    answer_crash(&mut h, crash(&[json!("Other")]));
+    let previous = h.state.previous.clone().unwrap();
+    assert_eq!(
+        (previous.timeline.base, previous.panicked),
+        (json!(10), None)
+    );
+}
+
+#[test]
+fn a_crash_is_asked_for_once_per_run() {
+    let mut h = showing();
+    poll(
+        &mut h,
+        history(
+            json!(10),
+            4,
+            &[
+                json!("Go"),
+                json!({ "Add": 2 }),
+                json!({ "Add": 3 }),
+                json!("Go"),
+            ],
+        ),
+    );
+    let crashes = all_calls(&mut h)
+        .into_iter()
+        .filter(|(_, request)| *request == get("/crash/one"))
+        .count();
+    assert_eq!(crashes, 0, "the same run");
+
+    // Another feature forgets the crash of the first.
+    let (mut h, id) = asking();
+    answer(&mut h, id, history(json!(0), 0, &[]));
+    let crashes = all_calls(&mut h);
+    h.send(InspectorAction::SelectFeature("two/2".into()));
+    answer(&mut h, crashes[0].0, crash(&[json!("Go")]));
+    assert_eq!(h.state.previous, None);
 }
