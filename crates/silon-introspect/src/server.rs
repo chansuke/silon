@@ -10,6 +10,10 @@
 //! - `GET /replay/{name}[?through=SEQ]` replays them without changing the store.
 //! - `GET /crash/{name}` returns what the store left when `update` panicked in
 //!   the last run, or `null`.
+//!
+//! A store whose main thread does not answer within [`ANSWER_WAIT`] gets
+//! `503 Service Unavailable`. A wait for a change checks that every
+//! [`CHECK_EVERY`], so it ends soon after the store gets stuck.
 
 use std::net::{SocketAddr, TcpListener};
 use std::thread::JoinHandle;
@@ -33,6 +37,10 @@ pub const DEFAULT_ADDR: SocketAddr =
 
 /// How long a request for a changed history waits for a change.
 pub const HISTORY_WAIT: Duration = Duration::from_secs(10);
+/// How often a wait for a change checks that the store still answers.
+pub const CHECK_EVERY: Duration = Duration::from_secs(1);
+/// How long the main thread of a store has to answer.
+pub const ANSWER_WAIT: Duration = Duration::from_secs(3);
 
 pub fn router(registry: IntrospectionRegistry) -> Router {
     Router::new()
@@ -119,7 +127,8 @@ async fn list_features(
 ) -> Result<Json<Value>, ApiError> {
     let mut features = Vec::new();
     for handle in registry.handles() {
-        let schema = handle.get_schema().await.map_err(ApiError::unavailable)?;
+        let schema = answered(&handle, handle.get_schema()).await?;
+        let schema = schema.map_err(ApiError::unavailable)?;
         features.push(json!({ "name": handle.name(), "schema": schema }));
     }
     Ok(Json(Value::Array(features)))
@@ -129,11 +138,9 @@ async fn get_state(
     State(registry): State<IntrospectionRegistry>,
     Path(name): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let state = find(&registry, &name)?
-        .get_state()
-        .await
-        .map_err(ApiError::unavailable)?;
-    Ok(Json(state))
+    let handle = find(&registry, &name)?;
+    let state = answered(&handle, handle.get_state()).await?;
+    Ok(Json(state.map_err(ApiError::unavailable)?))
 }
 
 async fn dispatch(
@@ -141,11 +148,9 @@ async fn dispatch(
     Path(name): Path<String>,
     Json(action): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    let state = find(&registry, &name)?
-        .dispatch_json(action)
-        .await
-        .map_err(ApiError::bad_request)?;
-    Ok(Json(state))
+    let handle = find(&registry, &name)?;
+    let state = answered(&handle, handle.dispatch_json(action)).await?;
+    Ok(Json(state.map_err(ApiError::bad_request)?))
 }
 
 #[derive(Deserialize)]
@@ -160,13 +165,26 @@ async fn get_history(
 ) -> Result<Json<Value>, ApiError> {
     let Query(query) = query.map_err(|rejection| ApiError::bad_request(rejection.body_text()))?;
     let handle = find(&registry, &name)?;
-    if let Some(revision) = query.after
-        && let Ok(changed) = timeout(HISTORY_WAIT, handle.history_changed(revision)).await
-    {
-        changed.map_err(ApiError::unavailable)?;
+    if let Some(revision) = query.after {
+        // A store that stops answering changes nothing, so check that it
+        // still answers now and then.
+        let wait = async {
+            let mut changed = std::pin::pin!(handle.history_changed(revision));
+            loop {
+                match timeout(CHECK_EVERY, changed.as_mut()).await {
+                    Ok(changed) => return changed.map_err(ApiError::unavailable),
+                    Err(_) => answered(&handle, handle.ping())
+                        .await?
+                        .map_err(ApiError::unavailable)?,
+                }
+            }
+        };
+        if let Ok(changed) = timeout(HISTORY_WAIT, wait).await {
+            changed?;
+        }
     }
-    let history = handle.get_history().await.map_err(ApiError::unavailable)?;
-    Ok(Json(history))
+    let history = answered(&handle, handle.get_history()).await?;
+    Ok(Json(history.map_err(ApiError::unavailable)?))
 }
 
 /// What the store left when `update` panicked in the last run, or `null`.
@@ -189,11 +207,21 @@ async fn replay(
     query: Result<Query<ReplayQuery>, QueryRejection>,
 ) -> Result<Json<Value>, ApiError> {
     let Query(query) = query.map_err(|rejection| ApiError::bad_request(rejection.body_text()))?;
-    let replayed = find(&registry, &name)?
-        .replay(query.through)
-        .await
-        .map_err(ApiError::bad_request)?;
-    Ok(Json(replayed))
+    let handle = find(&registry, &name)?;
+    let replayed = answered(&handle, handle.replay(query.through)).await?;
+    Ok(Json(replayed.map_err(ApiError::bad_request)?))
+}
+
+/// What `answer` gives, if the main thread of the store gives it within
+/// [`ANSWER_WAIT`].
+async fn answered<T>(handle: &StoreHandle, answer: impl Future<Output = T>) -> Result<T, ApiError> {
+    timeout(ANSWER_WAIT, answer).await.map_err(|_| {
+        ApiError::unavailable(format!(
+            "store `{}` did not answer within {} s: its main thread is busy or stuck",
+            handle.name(),
+            ANSWER_WAIT.as_secs()
+        ))
+    })
 }
 
 fn find(registry: &IntrospectionRegistry, name: &str) -> Result<StoreHandle, ApiError> {
@@ -234,11 +262,13 @@ impl IntoResponse for ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::IntrospectionCommand;
     use crate::tests::fake_store;
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
     use std::io::{Read, Write};
     use std::net::TcpStream;
+    use tokio::sync::{mpsc, watch};
     use tower::ServiceExt;
 
     fn registry() -> IntrospectionRegistry {
@@ -263,6 +293,50 @@ mod tests {
             .header("content-type", "application/json")
             .body(Body::from(body.to_owned()))
             .unwrap()
+    }
+
+    /// A store whose main thread is stuck: it takes commands and never
+    /// answers. Keep the receiver for as long as it should seem alive.
+    fn stuck_store(name: &str) -> (StoreHandle, mpsc::UnboundedReceiver<IntrospectionCommand>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (revision, revisions) = watch::channel(0);
+        std::mem::forget(revision);
+        (StoreHandle::new(name, tx, revisions), rx)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_store_that_does_not_answer_is_unavailable() {
+        let (handle, _commands) = stuck_store("stuck");
+        let registry = IntrospectionRegistry::default();
+        registry.register(handle);
+        let app = router(registry);
+
+        for uri in ["/state/stuck", "/features", "/history/stuck"] {
+            let start = tokio::time::Instant::now();
+            let (status, body) = call(app.clone(), get(uri)).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+            assert_eq!(
+                body["error"],
+                json!("store `stuck` did not answer within 3 s: its main thread is busy or stuck"),
+            );
+            assert_eq!(start.elapsed(), ANSWER_WAIT, "{uri}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_for_a_change_ends_soon_after_the_store_stops_answering() {
+        let (handle, _commands) = stuck_store("stuck");
+        let registry = IntrospectionRegistry::default();
+        registry.register(handle);
+
+        let start = tokio::time::Instant::now();
+        let (status, _) = call(router(registry), get("/history/stuck?after=0")).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            start.elapsed() <= CHECK_EVERY + ANSWER_WAIT,
+            "{:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

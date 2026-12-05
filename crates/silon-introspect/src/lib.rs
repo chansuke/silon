@@ -8,7 +8,9 @@ mod registry;
 pub mod server;
 
 pub use registry::IntrospectionRegistry;
-pub use server::{ADDR_VAR, DEFAULT_ADDR, HISTORY_WAIT, router, serve, spawn_server};
+pub use server::{
+    ADDR_VAR, ANSWER_WAIT, CHECK_EVERY, DEFAULT_ADDR, HISTORY_WAIT, router, serve, spawn_server,
+};
 
 use std::sync::Arc;
 
@@ -35,6 +37,8 @@ pub enum IntrospectionCommand {
         through: Option<u64>,
         reply: oneshot::Sender<Result<serde_json::Value, String>>,
     },
+    /// Asks whether the store still answers, see [`StoreHandle::ping`].
+    Ping { reply: oneshot::Sender<()> },
 }
 
 /// A named, cloneable channel to one store.
@@ -129,6 +133,13 @@ impl StoreHandle {
             .await?
     }
 
+    /// Answers once the store has taken a command, to tell that its main
+    /// thread is not stuck.
+    pub async fn ping(&self) -> Result<(), String> {
+        self.request(|reply| IntrospectionCommand::Ping { reply })
+            .await
+    }
+
     async fn request<T>(
         &self,
         command: impl FnOnce(oneshot::Sender<T>) -> IntrospectionCommand,
@@ -184,6 +195,9 @@ mod tests {
                             "entries": entries,
                         });
                         reply.send(history).ok();
+                    }
+                    IntrospectionCommand::Ping { reply } => {
+                        reply.send(()).ok();
                     }
                     IntrospectionCommand::Replay { through, reply } => {
                         let result = match through {

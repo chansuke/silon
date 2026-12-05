@@ -108,6 +108,9 @@ impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
             IntrospectionCommand::Replay { through, reply } => {
                 reply.send(self.replay_json(through)).ok();
             }
+            IntrospectionCommand::Ping { reply } => {
+                reply.send(()).ok();
+            }
         }
     }
 
