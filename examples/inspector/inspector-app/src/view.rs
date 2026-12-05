@@ -1,7 +1,7 @@
 use gpui::{App, ElementId, IntoElement, ParentElement, Window};
 use inspector_core::diff::{Change, diff};
 use inspector_core::{
-    Inspector, InspectorAction, InspectorState, Link, Moment, Selection, action_name,
+    Inspector, InspectorAction, InspectorState, Link, Moment, Panicked, Selection, action_name,
     action_payload, preview,
 };
 use serde_json::Value;
@@ -145,8 +145,12 @@ fn timeline(state: &InspectorState, dispatcher: &Dispatcher<InspectorAction>) ->
 
     let opened = state.opened().is_some();
     let live = state.selection == Selection::Live && !opened;
-    let previous = state.previous.as_ref().map(|_| {
-        Button::new("previous", "Before restart")
+    let previous = state.previous.as_ref().map(|previous| {
+        let label = match previous.panicked {
+            Some(_) => "Before the panic",
+            None => "Before restart",
+        };
+        Button::new("previous", label)
             .variant(if opened {
                 ButtonVariant::Primary
             } else {
@@ -212,7 +216,13 @@ fn details(state: &InspectorState, dispatcher: &Dispatcher<InspectorAction>) -> 
                 .disabled(state.draft.trim().is_empty() || state.feature.is_none())
                 .on_press(dispatcher, InspectorAction::SendDraft),
         );
-    let details = Stack::new().grow().gap(Space::Md);
+    let panicked = state
+        .opened()
+        .and_then(|previous| previous.panicked.as_ref());
+    let details = Stack::new()
+        .grow()
+        .gap(Space::Md)
+        .children(panicked.map(panic));
     let details = match state.shown_moment() {
         Some(shown) => details.children(moment(shown, dispatcher)),
         None => {
@@ -225,6 +235,19 @@ fn details(state: &InspectorState, dispatcher: &Dispatcher<InspectorAction>) -> 
         }
     };
     details.children(notice).child(composer)
+}
+
+/// The action that made `update` panic, which is in no history.
+fn panic(panicked: &Panicked) -> Panel {
+    let action = panicked.action.as_ref().map_or_else(
+        || "an action that cannot be shown".to_owned(),
+        |a| preview(a, PREVIEW),
+    );
+    Panel::new()
+        .gap(Space::Sm)
+        .child(caption("update panicked on the next action", Tone::Danger))
+        .child(Text::new(action).mono())
+        .child(Text::new(panicked.message.clone()).tone(Tone::Danger))
 }
 
 fn moment(moment: &Moment, dispatcher: &Dispatcher<InspectorAction>) -> [gpui::AnyElement; 3] {

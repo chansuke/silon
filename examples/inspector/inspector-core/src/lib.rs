@@ -112,6 +112,20 @@ impl Moment {
     }
 }
 
+/// The action that made `update` panic, and the panic message.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Panicked {
+    pub action: Option<Value>,
+    pub message: String,
+}
+
+/// What an app left when `update` panicked, as the next run serves it.
+#[derive(Deserialize)]
+struct Crash {
+    history: Timeline,
+    panicked: Panicked,
+}
+
 /// What the app recorded before it restarted. Its states are gone with it,
 /// except for the moment that had loaded.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -120,6 +134,8 @@ pub struct Previous {
     pub moment: Option<Moment>,
     /// Whether this is shown instead of what the app records now.
     pub open: bool,
+    /// Why that run ended, if `update` panicked.
+    pub panicked: Option<Panicked>,
 }
 
 /// How the last thing the user asked for went.
@@ -134,6 +150,8 @@ pub struct Notice {
 pub enum Purpose {
     Features,
     History,
+    /// What the last run left when it panicked.
+    Crash,
     Before,
     After,
     Dispatch,
@@ -444,7 +462,12 @@ impl InspectorState {
         self.previous = None;
         self.notice = None;
         self.draft.clear();
-        self.forget(&[Purpose::Before, Purpose::After, Purpose::Dispatch]);
+        self.forget(&[
+            Purpose::Crash,
+            Purpose::Before,
+            Purpose::After,
+            Purpose::Dispatch,
+        ]);
     }
 
     fn connected(&mut self, answer: Value) -> InspectorCommand {
@@ -488,6 +511,7 @@ impl InspectorState {
             Err(err) => return self.lose(format!("cannot read the history: {err}")),
         };
         let old = self.timeline.take();
+        let new_run = old.as_ref().is_none_or(|old| !old.continues_in(&timeline));
         let restarted = old.filter(|old| !old.continues_in(&timeline));
         self.timeline = Some(timeline);
         if let Some(old) = restarted {
@@ -502,14 +526,47 @@ impl InspectorState {
                     timeline: old,
                     moment,
                     open: false,
+                    panicked: None,
                 });
             }
         }
         if self.current().is_none() {
             self.selection = Selection::Live;
         }
+        // A run that is new to the inspector may follow one that panicked.
+        let crash = match (new_run, &self.feature) {
+            (true, Some(feature)) => {
+                let path = format!("/crash/{}", encode_segment(feature));
+                self.call(Purpose::Crash, Request::Get(path))
+            }
+            _ => Command::none(),
+        };
         let load = self.load();
-        Command::batch([load, self.pause(GAP)])
+        Command::batch([crash, load, self.pause(GAP)])
+    }
+
+    /// Adds what the last run left when it panicked. If that is the run
+    /// seen before the restart, its history is the newer one.
+    fn crashed(&mut self, answer: Value) {
+        let Ok(Some(Crash { history, panicked })) = serde_json::from_value(answer) else {
+            return;
+        };
+        match &mut self.previous {
+            Some(previous) if previous.timeline.continues_in(&history) => {
+                previous.timeline = history;
+                previous.panicked = Some(panicked);
+            }
+            // Another run is being looked at.
+            Some(previous) if previous.open => {}
+            _ => {
+                self.previous = Some(Previous {
+                    timeline: history,
+                    moment: None,
+                    open: false,
+                    panicked: Some(panicked),
+                });
+            }
+        }
     }
 
     /// Loads the states around the selected action, unless they are shown
@@ -679,6 +736,12 @@ impl Feature for Inspector {
                     (Purpose::Features | Purpose::History, Err(failure)) => {
                         state.lose(failure.message().to_owned())
                     }
+                    (Purpose::Crash, Ok(answer)) => {
+                        state.crashed(answer);
+                        Command::none()
+                    }
+                    // An app from before crashes were kept has no such route.
+                    (Purpose::Crash, Err(_)) => Command::none(),
                     (Purpose::Before | Purpose::After, result) => {
                         state.loaded(purpose, result);
                         Command::none()
