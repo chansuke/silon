@@ -1,22 +1,28 @@
 // Recorded by the Silon inspector. Replace `MyFeature` with the feature's
-// type. The expected state is what the app did: to reproduce a bug, change
-// it to what the app should have done.
+// type. The expected effects and state are what the app did: to reproduce
+// a bug, change them to what the app should have done. `None` marks an
+// action whose effects were not recorded.
 #[test]
 #[rustfmt::skip]
 fn recorded_counter_session() {
     let base = r#"{"count":0,"loading":false}"#;
     let actions = [
-        r#""Increment""#,
-        r#"{"RequestAsyncAdd":5}"#,
-        r#"{"RequestAsyncAdd":9}"#,
-        r#"{"AsyncAddCompleted":5}"#,
+        (r#""Increment""#, Some(r#"[]"#)),
+        (r#"{"RequestAsyncAdd":5}"#, Some(r#"[{"DelayedAdd":{"delay_ms":1000,"delta":5}}]"#)),
+        (r#"{"RequestAsyncAdd":9}"#, Some(r#"[]"#)),
+        (r#"{"AsyncAddCompleted":5}"#, Some(r#"[]"#)),
     ];
     let expected = r#"{"count":6,"loading":false}"#;
 
     let base = serde_json::from_str(base).unwrap();
     let mut harness = silon_core::TestHarness::<MyFeature>::new(base);
-    for action in actions {
+    for (action, effects) in actions {
         harness.send(serde_json::from_str(action).unwrap());
+        let emitted = serde_json::to_value(harness.take_effects()).unwrap();
+        if let Some(effects) = effects {
+            let effects: serde_json::Value = serde_json::from_str(effects).unwrap();
+            assert_eq!(emitted, effects, "effects of {action}");
+        }
     }
     let expected: serde_json::Value = serde_json::from_str(expected).unwrap();
     assert_eq!(serde_json::to_value(&harness.state).unwrap(), expected);

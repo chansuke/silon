@@ -22,7 +22,12 @@ fn the_test_above_is_what_the_inspector_copies() {
     let mut entries = Vec::new();
     for (seq, action) in (0..).zip(actions) {
         harness.send(serde_json::from_value(action.clone()).unwrap());
-        entries.push(Entry { seq, action });
+        let effects = Some(serde_json::to_value(harness.take_effects()).unwrap());
+        entries.push(Entry {
+            seq,
+            action,
+            effects,
+        });
     }
     let after = serde_json::to_value(&harness.state).unwrap();
 

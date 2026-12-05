@@ -33,7 +33,7 @@ cargo run -p counter-app --features introspect   # HTTP API on 127.0.0.1:3737
 
 `inspector-app` travels through the history of any of these apps while they
 run. It shows what each action changed, sends actions, and copies a session as
-a Rust test. Start an app with its `introspect` feature, then the inspector:
+a Rust test that checks the state and the effects of each action. Start an app with its `introspect` feature, then the inspector:
 
 ```sh
 cargo run -p todo-app --features introspect
