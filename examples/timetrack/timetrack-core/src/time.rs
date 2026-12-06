@@ -153,6 +153,11 @@ mod tests {
         assert_eq!(Day(20_793).date(), (2026, 12, 6));
         assert_eq!(Day(-719_468).date(), (0, 3, 1));
         assert_eq!(Day(-719_469).date(), (0, 2, 29));
+        // 2100 is not a leap year; 2400 is.
+        assert_eq!(Day(47_540).date(), (2100, 2, 28));
+        assert_eq!(Day(47_541).date(), (2100, 3, 1));
+        assert_eq!(Day(157_053).date(), (2399, 12, 31));
+        assert_eq!(Day(157_113).date(), (2400, 2, 29));
     }
 
     #[test]
