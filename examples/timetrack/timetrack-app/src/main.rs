@@ -28,10 +28,12 @@ fn main() {
 
         let runner = TimetrackRunner::new(file);
         let store = cx.new(|cx| TimetrackStore::new(TimetrackState::default(), runner, cx));
-        store.update(cx, |store, cx| store.dispatch(TimetrackAction::Start, cx));
-
+        // Attach introspection first, so the history holds `Start` and the
+        // effects it asks for.
         #[cfg(feature = "introspect")]
         start_introspection(&store, cx);
+
+        store.update(cx, |store, cx| store.dispatch(TimetrackAction::Start, cx));
 
         let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
         cx.open_window(
