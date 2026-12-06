@@ -18,6 +18,7 @@ members = [
     "examples/terminal/terminal-engine",
     "examples/terminal/terminal-app",
     "examples/timetrack/timetrack-core",
+    "examples/timetrack/timetrack-app",
 ]
 
 [workspace.package]

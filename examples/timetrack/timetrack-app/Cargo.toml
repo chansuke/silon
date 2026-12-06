@@ -1,0 +1,25 @@
+[package]
+name = "timetrack-app"
+description = "GPUI time tracker example built with Silon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+## Serves the tracker on http://127.0.0.1:3737 for agents.
+introspect = ["silon-gpui/introspect", "dep:silon-introspect"]
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+gpui.workspace = true
+serde_json.workspace = true
+silon-core.workspace = true
+silon-gpui.workspace = true
+silon-introspect = { workspace = true, optional = true }
+silon-ui = { workspace = true, features = ["components"] }
+smol.workspace = true
+timetrack-core.workspace = true
