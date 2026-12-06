@@ -51,6 +51,11 @@ path of the `HC_SESSION` session.
 window. On Linux it builds libghostty-vt with Zig 0.17, which the dev shell
 provides.
 
+`timetrack-app` tracks time: start and stop a timer, group the entries by
+day, and total them per project for today and this week. It keeps them in
+`$XDG_DATA_HOME/silon-timetrack/entries.json`, or in the file `TIMETRACK_FILE`
+names.
+
 On a Linux distribution other than NixOS, GPUI cannot find the host's Vulkan
 drivers from the Nix shell. Use nixGL, or Mesa's software renderer:
 
