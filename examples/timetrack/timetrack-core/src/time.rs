@@ -42,6 +42,18 @@ pub struct Clock {
     pub utc_offset_minutes: i32,
 }
 
+impl Clock {
+    /// The instant the local day of this reading ends: the next local
+    /// midnight at this reading's offset.
+    ///
+    /// A change of offset before then (daylight saving time) moves the real
+    /// midnight by the size of the change; this instant does not follow it.
+    pub fn day_ends(self) -> Millis {
+        let next = Day::of(self.now, self.utc_offset_minutes).0 + 1;
+        Millis(next * DAY - i64::from(self.utc_offset_minutes) * MINUTE)
+    }
+}
+
 /// A local calendar day, counted in days since 1970-01-01.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Day(pub i64);
@@ -143,6 +155,48 @@ mod tests {
         assert_eq!(Day::of(Millis(15 * HOUR), 9 * 60), Day(1));
         assert_eq!(Day::of(Millis(15 * HOUR - 1), 9 * 60), Day(0));
         assert_eq!(Day::of(Millis(3 * HOUR), -5 * 60), Day(-1));
+    }
+
+    fn reading(now: i64, utc_offset_minutes: i32) -> Clock {
+        Clock {
+            now: Millis(now),
+            utc_offset_minutes,
+        }
+    }
+
+    #[test]
+    fn the_day_of_a_reading_ends_at_the_next_local_midnight() {
+        assert_eq!(reading(0, 0).day_ends(), Millis(DAY));
+        assert_eq!(reading(DAY - 1, 0).day_ends(), Millis(DAY));
+        // Midnight itself starts the day that ends next.
+        assert_eq!(reading(DAY, 0).day_ends(), Millis(2 * DAY));
+        assert_eq!(reading(-1, 0).day_ends(), Millis(0));
+    }
+
+    #[test]
+    fn local_midnight_follows_a_positive_offset() {
+        // 14:59 UTC is 23:59 in UTC+9; its midnight is 15:00 UTC.
+        assert_eq!(
+            reading(15 * HOUR - MINUTE, 9 * 60).day_ends(),
+            Millis(15 * HOUR)
+        );
+        // 15:00 UTC is already the next day there.
+        assert_eq!(
+            reading(15 * HOUR, 9 * 60).day_ends(),
+            Millis(DAY + 15 * HOUR)
+        );
+    }
+
+    #[test]
+    fn local_midnight_follows_a_negative_offset() {
+        // 03:00 UTC is 22:00 the day before in UTC-5; midnight is 05:00 UTC.
+        assert_eq!(reading(3 * HOUR, -5 * 60).day_ends(), Millis(5 * HOUR));
+        assert_eq!(
+            reading(5 * HOUR, -5 * 60).day_ends(),
+            Millis(DAY + 5 * HOUR)
+        );
+        // Half-hour offsets too: midnight in UTC-01:30 is 01:30 UTC.
+        assert_eq!(reading(0, -90).day_ends(), Millis(HOUR + 30 * MINUTE));
     }
 
     #[test]

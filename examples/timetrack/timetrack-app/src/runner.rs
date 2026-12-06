@@ -64,6 +64,21 @@ impl EffectRunner<Timetrack> for TimetrackRunner {
                 smol::Timer::interval(Duration::from_secs(1))
                     .map(|_| TimetrackAction::Ticked(read_clock())),
             ),
+            TimetrackSubscription::DayEnds { at } => {
+                Box::pin(smol::stream::once_future(async move {
+                    // The timer runs on the monotonic clock, which can drift
+                    // from the wall clock, so sleep again until the wall
+                    // clock has reached `at`.
+                    loop {
+                        let clock = read_clock();
+                        if clock.now >= at {
+                            return TimetrackAction::Ticked(clock);
+                        }
+                        let left = clock.now.until(at).0.unsigned_abs();
+                        smol::Timer::after(Duration::from_millis(left)).await;
+                    }
+                }))
+            }
         }
     }
 }

@@ -361,6 +361,10 @@ pub enum TimetrackEffect {
 pub enum TimetrackSubscription {
     /// A [`TimetrackAction::Ticked`] each second.
     Tick,
+    /// One [`TimetrackAction::Ticked`] once the clock reaches `at`, the end
+    /// of the local day of the latest reading, then nothing. That reading is
+    /// on a new day, so the next value differs and opens a new wait.
+    DayEnds { at: Millis },
 }
 
 pub struct Timetrack;
@@ -431,9 +435,14 @@ impl Feature for Timetrack {
     }
 
     fn subscriptions(state: &TimetrackState) -> Vec<TimetrackSubscription> {
-        match state.timer {
-            Timer::Idle => Vec::new(),
-            Timer::Running(_) => vec![TimetrackSubscription::Tick],
+        match (&state.timer, state.clock) {
+            (Timer::Running(_), _) => vec![TimetrackSubscription::Tick],
+            // Nothing reads the clock while the timer is idle, so wait for
+            // the day to end; today and this week depend on it.
+            (Timer::Idle, Some(clock)) => vec![TimetrackSubscription::DayEnds {
+                at: clock.day_ends(),
+            }],
+            (Timer::Idle, None) => Vec::new(),
         }
     }
 

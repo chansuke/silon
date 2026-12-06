@@ -274,7 +274,10 @@ fn start_waits_for_the_clock_then_runs_the_draft() {
     expected.pending = Some(Intent::Start);
     assert_eq!(harness.state, expected);
     assert_eq!(harness.take_effects(), vec![Effect::ReadClock]);
-    assert_eq!(harness.subscriptions(), vec![]);
+    assert_eq!(
+        harness.subscriptions(),
+        vec![TimetrackSubscription::DayEnds { at: Millis(MONDAY) }]
+    );
 
     // Pressing again while the clock is read does nothing.
     harness.send(Action::StartTimer).send(Action::StopTimer);
@@ -359,7 +362,10 @@ fn stop_waits_for_the_clock_then_records_an_entry() {
             next_project: ProjectId(0),
         })]
     );
-    assert_eq!(harness.subscriptions(), vec![]);
+    assert_eq!(
+        harness.subscriptions(),
+        vec![TimetrackSubscription::DayEnds { at: Millis(MONDAY) }]
+    );
 }
 
 #[test]
@@ -531,6 +537,75 @@ fn ticks_do_not_complete_an_intent() {
         harness.state.timer,
         Timer::Running(running("x", None, SUNDAY))
     );
+}
+
+#[test]
+fn an_idle_timer_waits_for_the_end_of_the_local_day() {
+    let data = saved(vec![], vec![]);
+    let harness = loaded(data, SUNDAY + 10 * HOUR);
+    assert_eq!(
+        harness.subscriptions(),
+        vec![TimetrackSubscription::DayEnds { at: Millis(MONDAY) }]
+    );
+
+    let mut harness = TestHarness::<Timetrack>::new(TimetrackState::default());
+    harness.send(Action::ClockRead(Clock {
+        now: Millis(SUNDAY + 10 * HOUR),
+        utc_offset_minutes: CET,
+    }));
+    assert_eq!(
+        harness.subscriptions(),
+        vec![TimetrackSubscription::DayEnds {
+            at: Millis(MONDAY - HOUR)
+        }]
+    );
+}
+
+#[test]
+fn an_idle_timer_without_a_clock_waits_for_nothing() {
+    let mut harness = TestHarness::<Timetrack>::new(TimetrackState::default());
+    harness
+        .send(Action::Start)
+        .send(Action::Loaded(Ok(saved(vec![], vec![]))));
+    assert_eq!(harness.state.clock, None);
+    assert_eq!(harness.subscriptions(), vec![]);
+}
+
+#[test]
+fn a_running_timer_ticks_and_does_not_wait_for_the_day() {
+    let mut data = saved(vec![], vec![]);
+    data.running = Some(running("x", None, SUNDAY));
+    let harness = loaded(data, SUNDAY + 23 * HOUR);
+    assert_eq!(harness.subscriptions(), vec![TimetrackSubscription::Tick]);
+}
+
+#[test]
+fn the_end_of_the_day_moves_today_and_waits_for_the_next_one() {
+    let data = saved(vec![entry(0, None, SUNDAY, SUNDAY + HOUR)], vec![]);
+    let mut harness = loaded(data.clone(), SUNDAY + 23 * HOUR);
+    assert_eq!(
+        summary(
+            &harness.state.entries,
+            &harness.state.timer,
+            harness.state.clock.unwrap()
+        )
+        .today
+        .total,
+        Millis(HOUR)
+    );
+
+    harness.send(Action::Ticked(at(MONDAY + 3)));
+
+    assert_eq!(harness.state, state_of(data, MONDAY + 3));
+    assert_eq!(harness.emitted_effects, vec![]);
+    assert_eq!(
+        harness.subscriptions(),
+        vec![TimetrackSubscription::DayEnds {
+            at: Millis(MONDAY + DAY)
+        }]
+    );
+    let today = summary(&harness.state.entries, &harness.state.timer, at(MONDAY + 3));
+    assert_eq!(today.today, Totals::default());
 }
 
 #[test]
