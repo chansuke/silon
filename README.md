@@ -23,6 +23,20 @@ expose its state and actions to coding agents over HTTP or MCP.
 
 The architecture rules are in [AGENTS.md](AGENTS.md).
 
+## Use in your app
+
+Split the app into a `<app>-core` crate with the pure logic and an `<app>-app`
+crate with the window, as AGENTS.md describes:
+
+```sh
+cargo add silon-core                                   # in <app>-core
+cargo add silon-gpui silon-ui gpui@0.2   # in <app>-app
+cargo install silon-mcp                  # the MCP server for agents
+```
+
+To serve the HTTP API, give `<app>-app` an `introspect` feature that turns on
+`silon-gpui/introspect`, as the examples do.
+
 ## Build and run
 
 ```sh
@@ -82,9 +96,11 @@ temporary directory. The next run serves them at `/crash/counter`.
 To use it from an agent, register `silon-mcp`, for example with Claude Code:
 
 ```sh
-cargo build -p silon-mcp
-claude mcp add silon -- "$PWD/target/debug/silon-mcp"
+cargo install silon-mcp
+claude mcp add silon -- silon-mcp
 ```
+
+From this repository, `cargo build -p silon-mcp` builds it in `target/debug`.
 
 ## Contributing
 
