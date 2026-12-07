@@ -6,8 +6,8 @@
 //! [`window_root`] as their root view.
 
 use gpui::{
-    App, AppContext, ElementId, Entity, IntoElement, Render, RenderOnce, SharedString,
-    Subscription, Window,
+    App, AppContext, ElementId, Entity, EntityInputHandler, IntoElement, Render, RenderOnce,
+    SharedString, Subscription, Window,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Root, ThemeMode};
@@ -47,7 +47,8 @@ pub fn window_root<V: Render>(view: Entity<V>, window: &mut Window, cx: &mut App
 /// The view passes the current value on every render. Edits are reported
 /// through `on_change`; a value that changes in state (for example, a draft
 /// cleared after submit) is written into the field without being reported
-/// back.
+/// back. While the IME is composing, the field keeps its text, which state
+/// has not seen yet.
 #[derive(IntoElement)]
 pub struct TextInput {
     id: ElementId,
@@ -153,12 +154,16 @@ impl RenderOnce for TextInput {
             binding.on_change = self.on_change;
             binding.on_submit = self.on_submit;
             binding.on_blur = self.on_blur;
-            if binding.input.read(cx).value() != self.value {
-                binding.pending_echo = Some(self.value.clone());
-                binding
-                    .input
-                    .update(cx, |input, cx| input.set_value(self.value, window, cx));
-            }
+            binding.input.update(cx, |input, cx| {
+                // Marking text emits no change, so the field differs from
+                // state until the IME commits. Writing state back would drop
+                // the composition.
+                let composing = input.marked_text_range(window, cx).is_some();
+                if !composing && input.value() != self.value {
+                    binding.pending_echo = Some(self.value.clone());
+                    input.set_value(self.value, window, cx);
+                }
+            });
             binding.input.clone()
         });
 

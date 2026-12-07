@@ -1,9 +1,13 @@
 //! `TextInput` reports user edits and submits, and writes values that change
 //! in state into the field without reporting them back.
 
+use std::cell::RefCell;
+
 use gpui::{
-    AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, WindowOptions, point, px,
+    AppContext, Entity, EntityInputHandler, Modifiers, TestAppContext, VisualTestContext,
+    WindowOptions, point, px,
 };
+use gpui_component::input::InputState;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use silon_core::{Command, Feature, NoEffects};
@@ -23,6 +27,8 @@ struct NoteState {
 enum NoteAction {
     Draft(String),
     Submit(String),
+    /// Changes nothing the view shows, but renders the view again.
+    Tick,
 }
 
 impl Feature for Note {
@@ -36,6 +42,7 @@ impl Feature for Note {
         match action {
             NoteAction::Draft(text) => state.draft = text,
             NoteAction::Submit(_) => state.draft.clear(),
+            NoteAction::Tick => {}
         }
         Command::none()
     }
@@ -58,11 +65,22 @@ impl FeatureView<Note> for NoteView {
 
 type NoteStore = Store<Note, NoEffects>;
 
+thread_local! {
+    /// The field's gpui-component state, to drive IME calls the test
+    /// platform cannot type.
+    static FIELD: RefCell<Option<Entity<InputState>>> = const { RefCell::new(None) };
+}
+
 fn open(cx: &mut TestAppContext) -> (Entity<NoteStore>, &mut VisualTestContext) {
     let store = cx.new(|cx| NoteStore::new(NoteState::default(), NoEffects, cx));
     let window = cx.update(|cx| {
         silon_ui::init(cx);
         components::init(cx);
+        cx.observe_new::<InputState>(|_, _, cx| {
+            let field = cx.entity();
+            FIELD.with(|slot| *slot.borrow_mut() = Some(field));
+        })
+        .detach();
         let store = store.clone();
         cx.open_window(WindowOptions::default(), |window, cx| {
             let view = cx.new(|cx| FeatureRoot::<_, _, NoteView>::new(store, cx));
@@ -126,4 +144,68 @@ fn values_from_state_are_not_reported_back(cx: &mut TestAppContext) {
         state.log,
         [r#"Draft("from agent")"#, r#"Draft("from agent!")"#]
     );
+}
+
+fn field() -> Entity<InputState> {
+    FIELD.with(|slot| slot.borrow().clone().expect("no text field was created"))
+}
+
+/// The field's text and the range the IME is composing, if any.
+fn field_text(cx: &mut VisualTestContext) -> (String, Option<std::ops::Range<usize>>) {
+    let field = field();
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            (
+                field.value().to_string(),
+                field.marked_text_range(window, cx),
+            )
+        })
+    })
+}
+
+fn compose(text: &str, cx: &mut VisualTestContext) {
+    let field = field();
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.replace_and_mark_text_in_range(None, text, None, window, cx)
+        })
+    });
+    cx.run_until_parked();
+}
+
+fn commit(text: &str, cx: &mut VisualTestContext) {
+    let field = field();
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.replace_text_in_range(None, text, window, cx)
+        })
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn ime_composition_survives_a_render(cx: &mut TestAppContext) {
+    let (store, cx) = open(cx);
+
+    focus_field(cx);
+    cx.simulate_input("a");
+    compose("に", cx);
+    store.update(cx, |store, cx| store.dispatch(NoteAction::Tick, cx));
+    cx.run_until_parked();
+
+    assert_eq!(field_text(cx), ("aに".to_string(), Some(1..2)));
+}
+
+#[gpui::test]
+fn ime_commits_where_the_cursor_is(cx: &mut TestAppContext) {
+    let (store, cx) = open(cx);
+
+    focus_field(cx);
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("home right");
+    compose("に", cx);
+    commit("日", cx);
+
+    assert_eq!(state(&store, cx).draft, "a日bc");
+    assert_eq!(field_text(cx), ("a日bc".to_string(), None));
 }
