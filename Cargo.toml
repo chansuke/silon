@@ -17,6 +17,8 @@ members = [
     "examples/terminal/terminal-core",
     "examples/terminal/terminal-engine",
     "examples/terminal/terminal-app",
+    "examples/timetrack/timetrack-core",
+    "examples/timetrack/timetrack-app",
 ]
 
 [workspace.package]
@@ -40,6 +42,7 @@ herdboard-core = { path = "examples/herdboard/herdboard-core" }
 inspector-core = { path = "examples/inspector/inspector-core" }
 terminal-core = { path = "examples/terminal/terminal-core" }
 terminal-engine = { path = "examples/terminal/terminal-engine" }
+timetrack-core = { path = "examples/timetrack/timetrack-core" }
 
 gpui = "0.2.2"
 # 0.5.1 is the last release built on crates.io gpui 0.2; 0.6+ uses the gpui-pre fork.

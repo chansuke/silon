@@ -32,7 +32,7 @@ jobs:
       matrix:
         # cargo-mutants counts shards from 0.
         include:
-          - { name: core, shard: 0/1, packages: silon-core counter-core todo-core terminal-core }
+          - { name: core, shard: 0/1, packages: silon-core counter-core todo-core terminal-core timetrack-core }
           - { name: herdboard, shard: 0/2, packages: herdboard-core }
           - { name: herdboard, shard: 1/2, packages: herdboard-core }
           - { name: inspector, shard: 0/2, packages: inspector-core }
