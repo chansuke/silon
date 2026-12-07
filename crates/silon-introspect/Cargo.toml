@@ -4,7 +4,11 @@ description = "Local HTTP introspection bridge for Silon stores (no GPUI)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["tea", "introspection", "gui", "agents", "http"]
+categories = ["gui", "development-tools::debugging"]
+publish = true
 
 [lints]
 workspace = true

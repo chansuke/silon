@@ -4,7 +4,11 @@ description = "Pure TEA core of Silon: Feature, Command, EffectRunner and TestHa
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["tea", "elm-architecture", "gui", "testing", "state-management"]
+categories = ["gui", "development-tools::testing"]
+publish = true
 
 [lints]
 workspace = true
