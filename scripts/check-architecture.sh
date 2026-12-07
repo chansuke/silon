@@ -26,27 +26,27 @@ forbid() {
   fi
 }
 
-forbid silon-core 'gpui|tokio' --all-features
-forbid counter-core 'gpui|tokio' --all-features
-forbid todo-core 'gpui|tokio' --all-features
-forbid herdboard-core 'gpui|tokio' --all-features
-forbid inspector-core 'gpui|tokio' --all-features
-forbid terminal-core 'gpui|tokio' --all-features
-forbid terminal-engine 'gpui|tokio' --all-features
+crates=$("$(dirname "$0")/workspace-crates.sh")
+
+# Each crate has a rule below by its name.
+unruled=$(grep -vE '^(silon-(introspect|gpui|ui|mcp)|.+-(core|engine|app))$' <<<"$crates" || true)
+if [[ -n $unruled ]]; then
+  echo "error: crates with no boundary rule; name them <app>-core, <app>-engine or <app>-app:" >&2
+  while read -r crate; do echo "  $crate" >&2; done <<<"$unruled"
+  status=1
+fi
+
+while read -r crate; do
+  forbid "$crate" 'gpui|tokio' --all-features
+done < <(grep -E -- '-(core|engine)$' <<<"$crates")
 forbid silon-introspect 'gpui' --all-features
 forbid silon-gpui 'silon-introspect|axum'
 forbid silon-ui 'silon-introspect' --all-features
 forbid silon-mcp 'gpui|silon-core|silon-gpui|silon-introspect|silon-ui' --all-features
-forbid counter-app 'axum'
-forbid todo-app 'axum'
-forbid herdboard-app 'axum'
-forbid inspector-app 'axum'
-forbid terminal-app 'axum'
-forbid counter-app 'rmcp' --all-features
-forbid todo-app 'rmcp' --all-features
-forbid herdboard-app 'rmcp' --all-features
-forbid inspector-app 'rmcp' --all-features
-forbid terminal-app 'rmcp' --all-features
+while read -r crate; do
+  forbid "$crate" 'axum'
+  forbid "$crate" 'rmcp' --all-features
+done < <(grep -E -- '-app$' <<<"$crates")
 
 raw_colors=$(grep -rnE '\b(rgb|rgba|hsla)\(' examples/*/*-app/src || true)
 if [[ -n $raw_colors ]]; then

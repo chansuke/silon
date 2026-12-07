@@ -39,7 +39,9 @@ jobs:
         run: |
           set -o pipefail
           : > "$RUNNER_TEMP/kani.log"
-          for crate in crates/silon-core examples/counter/counter-core examples/todo/todo-core; do
+          # Every crate with a harness, which lives under its src/.
+          crates=$(grep -rlE --include='*.rs' '#\[kani::proof\]' crates examples | sed -E 's|/src/.*||' | sort -u)
+          for crate in $crates; do
             echo "::group::$crate"
             (
               cd "$crate"

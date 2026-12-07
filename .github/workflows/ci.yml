@@ -37,9 +37,9 @@ jobs:
         env:
           LIB_DIR: ${{ steps.libghostty-vt.outputs.lib-dir }}
       - name: Test the pure crates
-        run: nix develop -c cargo test --locked -p silon-core -p counter-core -p todo-core -p herdboard-core -p inspector-core -p terminal-core
-      - name: Test the terminal engine
-        run: nix develop -c cargo test --locked -p terminal-engine
+        run: nix develop -c scripts/test-crates.sh core
+      - name: Test the engines
+        run: nix develop -c scripts/test-crates.sh engine
       - name: Run clippy
         run: |
           nix develop -c cargo clippy --locked --workspace --all-targets -- -D warnings
