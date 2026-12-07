@@ -86,6 +86,11 @@ impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
                 reply.send(self.state_json()).ok();
             }
             IntrospectionCommand::DispatchAction { action_json, reply } => {
+                // The server answered 503 and stopped waiting: the client
+                // was told the action failed and may send it again.
+                if reply.is_closed() {
+                    return;
+                }
                 let result = match serde_json::from_value::<F::Action>(action_json) {
                     Ok(action) => {
                         self.dispatch(action, cx);

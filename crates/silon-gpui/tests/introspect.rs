@@ -76,6 +76,23 @@ fn handle_reads_dispatches_and_describes_the_store(cx: &mut TestAppContext) {
     assert_eq!(schema["title"], "ToggleAction");
 }
 
+/// The server answers 503 and stops waiting when the main thread is busy.
+/// The action must not be applied once it is free, or a client that retries
+/// would apply it twice.
+#[gpui::test]
+fn a_dispatch_nobody_waits_for_any_more_is_dropped(cx: &mut TestAppContext) {
+    let store = cx.new(|cx| Store::<Toggle, NoEffects>::new(ToggleState::default(), NoEffects, cx));
+    let handle = store.update(cx, |store, cx| store.attach_introspection("toggle", cx));
+
+    // The first poll sends the command; dropping the request stops waiting.
+    assert_eq!(handle.dispatch_json(json!("Flip")).now_or_never(), None);
+    cx.run_until_parked();
+
+    assert!(!store.read_with(cx, |store, _| store.state().on));
+    let history = cx.background_executor.block_test(handle.get_history());
+    assert_eq!(history.unwrap()["entries"], json!([]));
+}
+
 /// Adds numbers; `AddLater(n)` adds `n` through an effect.
 struct Sum;
 
