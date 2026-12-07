@@ -20,7 +20,8 @@ impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
     /// handle reports an error once the store is released.
     ///
     /// From now on the store records every dispatched action, keeping the
-    /// last [`HISTORY_CAPACITY`](crate::HISTORY_CAPACITY) of them for `GetHistory` and `Replay`.
+    /// last [`HISTORY_CAPACITY`](crate::HISTORY_CAPACITY) of them, or fewer when they
+    /// take more than [`HISTORY_BYTES`](crate::HISTORY_BYTES), for `GetHistory` and `Replay`.
     ///
     /// Each action is recorded with the effects it emitted, which is why they
     /// must serialize.
