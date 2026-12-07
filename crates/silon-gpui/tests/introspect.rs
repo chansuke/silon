@@ -212,6 +212,60 @@ fn a_panic_in_update_is_left_for_the_next_run(cx: &mut TestAppContext) {
     assert!(!silon_gpui::crash_file(name).exists(), "it is served once");
 }
 
+/// Adds later, but panics on a negative number, as a bug in a runner would.
+struct FragileRunner;
+
+impl EffectRunner<Sum> for FragileRunner {
+    fn run(&self, n: i64) -> BoxFuture<'static, Option<SumAction>> {
+        Box::pin(async move {
+            assert!(n >= 0, "cannot add {n} later");
+            Some(SumAction::Add(n))
+        })
+    }
+
+    fn subscribe(&self, subscription: std::convert::Infallible) -> BoxStream<'static, SumAction> {
+        match subscription {}
+    }
+}
+
+/// The text of a panic payload.
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|text| text.to_string()))
+        .unwrap_or_default()
+}
+
+#[gpui::test]
+fn a_panic_in_an_effect_is_left_for_the_next_run(cx: &mut TestAppContext) {
+    let name = "sum-whose-effect-panics";
+    std::fs::remove_file(silon_gpui::crash_file(name)).ok();
+    let store = cx.new(|cx| Store::<Sum, FragileRunner>::new(0, FragileRunner, cx));
+    store.update(cx, |store, cx| store.attach_introspection(name, cx));
+    store.update(cx, |store, cx| store.dispatch(SumAction::AddLater(-1), cx));
+
+    let failed = catch_unwind(AssertUnwindSafe(|| cx.run_until_parked()));
+    let payload = failed.expect_err("the panic goes on");
+    assert_eq!(panic_text(payload.as_ref()), "cannot add -1 later");
+
+    // The next run of the app.
+    let store = cx.new(|cx| Store::<Sum, FragileRunner>::new(0, FragileRunner, cx));
+    let handle = store.update(cx, |store, cx| store.attach_introspection(name, cx));
+    assert_eq!(
+        handle.crash(),
+        Some(&json!({
+            "history": {
+                "base": 0,
+                "dropped": 0,
+                "revision": 1,
+                "entries": [{ "seq": 0, "action": { "AddLater": -1 }, "effects": [-1] }],
+            },
+            "panicked": { "action": null, "message": "an effect panicked: cannot add -1 later" },
+        }))
+    );
+}
+
 #[gpui::test]
 fn history_keeps_the_last_capacity_actions(cx: &mut TestAppContext) {
     let store = cx.new(|cx| Store::<Sum, AddRunner>::new(0, AddRunner, cx));

@@ -84,7 +84,7 @@ Silon provides an opt-in introspection bridge behind the `introspect` Cargo feat
   4. Send `POST /dispatch/<feature>` with a valid `Action` JSON payload to trigger deterministic transitions and verify the returned state.
   5. To wait for what happens next instead of polling, pass the `revision` of `GET /history/<feature>` back as `?after=<revision>`. It answers as soon as the history has another revision, or unchanged after 10 seconds. Leave `after` out once the app has restarted.
      A `503` that says the store did not answer means its main thread was busy or stuck for 3 seconds. A dispatch answered this way is not applied later, so it is safe to send again. A wait with `after` checks that every second.
-  6. If `update` panicked, start the app again and read `GET /crash/<feature>`. It gives the history before the panic and the action that caused it, or `null`.
+  6. If `update` or the future of an effect panicked, start the app again and read `GET /crash/<feature>`. It gives the history before the panic and the action that caused it (`null` for an effect, whose message starts with `an effect panicked:`), or `null`.
 
 ---
 

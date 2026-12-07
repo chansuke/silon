@@ -1,4 +1,4 @@
-//! What a store leaves when `update` panics, for the next run of the app to
+//! What a store leaves when `update` or an effect panics, for the next run of the app to
 //! serve. Only stores with introspection attached leave it.
 
 use std::any::Any;
@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-/// Where a store named `name` leaves what it knew when `update` panicked.
+/// Where a store named `name` leaves what it knew when `update` or an effect
+/// panicked.
 /// The path depends on the executable and the name, so the next run of the
 /// same app finds it.
 pub fn crash_file(name: &str) -> PathBuf {
