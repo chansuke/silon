@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, resume_unwind};
 
-use futures::StreamExt;
 use futures::channel::mpsc;
+use futures::{FutureExt, StreamExt};
 use gpui::{Context, Task};
 use silon_core::Feature;
 
@@ -44,7 +45,8 @@ impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
     /// The runner is called on the main thread for each effect. The futures
     /// it returns run on the background executor; a follow-up action they
     /// return is dispatched back on the main thread. Follow-ups are dropped if
-    /// the store has been released by then.
+    /// the store has been released by then. A future that panics panics the
+    /// main thread with the same payload.
     pub fn dispatch(&mut self, action: F::Action, cx: &mut Context<Self>) {
         #[cfg(feature = "introspect")]
         let recorded = self
@@ -66,12 +68,21 @@ impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
         self.reconcile_subscriptions(cx);
 
         for effect in effects {
-            let future = self.runner.run(effect, cx);
+            let future = AssertUnwindSafe(self.runner.run(effect, cx)).catch_unwind();
             let task = cx.background_executor().spawn(future);
-            cx.spawn(async move |this, cx| {
-                if let Some(next) = task.await {
-                    // The store may be gone (e.g. window closed); nothing to do then.
+            cx.spawn(async move |this, cx| match task.await {
+                // The store may be gone (e.g. window closed); nothing to do then.
+                Ok(Some(next)) => {
                     this.update(cx, |store, cx| store.dispatch(next, cx)).ok();
+                }
+                Ok(None) => {}
+                // Go on with the panic on the main thread, as for one in
+                // `update`, instead of losing it on a worker thread.
+                Err(payload) => {
+                    #[cfg(feature = "introspect")]
+                    this.update(cx, |store, _| store.leave_effect_crash(payload.as_ref()))
+                        .ok();
+                    resume_unwind(payload)
                 }
             })
             .detach();

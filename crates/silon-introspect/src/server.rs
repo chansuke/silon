@@ -8,7 +8,7 @@
 //!   attach. With `after`, it answers once the history has another revision,
 //!   or with what there is after [`HISTORY_WAIT`].
 //! - `GET /replay/{name}[?through=SEQ]` replays them without changing the store.
-//! - `GET /crash/{name}` returns what the store left when `update` panicked in
+//! - `GET /crash/{name}` returns what the store left when `update` or an effect panicked in
 //!   the last run, or `null`.
 //!
 //! Only requests for a loopback host are answered, and a browser page may
@@ -240,7 +240,8 @@ async fn get_history(
     Ok(Json(history.map_err(ApiError::unavailable)?))
 }
 
-/// What the store left when `update` panicked in the last run, or `null`.
+/// What the store left when `update` or an effect panicked in the last run,
+/// or `null`.
 async fn get_crash(
     State(registry): State<IntrospectionRegistry>,
     Path(name): Path<String>,

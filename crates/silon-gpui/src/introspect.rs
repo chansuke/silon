@@ -81,6 +81,15 @@ impl<F: Feature, R: AppEffectRunner<F>> Store<F, R> {
         }
     }
 
+    /// Leaves the history for the next run when the future of an effect
+    /// panicked with `payload`.
+    pub(crate) fn leave_effect_crash(&self, payload: &(dyn std::any::Any + Send)) {
+        if let Some(history) = &self.history {
+            let message = format!("an effect panicked: {}", crash::message(payload));
+            history.leave_crash(None, &message);
+        }
+    }
+
     fn answer(&mut self, command: IntrospectionCommand, cx: &mut Context<Self>) {
         match command {
             IntrospectionCommand::GetState { reply } => {
