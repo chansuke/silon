@@ -11,6 +11,10 @@
 //! - `GET /crash/{name}` returns what the store left when `update` panicked in
 //!   the last run, or `null`.
 //!
+//! Only requests for a loopback host are answered, and a browser page may
+//! call only from a loopback origin. Otherwise a site whose name resolves to
+//! 127.0.0.1 could drive the app from a browser (DNS rebinding).
+//!
 //! A store whose main thread does not answer within [`ANSWER_WAIT`] gets
 //! `503 Service Unavailable`. A wait for a change checks that every
 //! [`CHECK_EVERY`], so it ends soon after the store gets stuck.
@@ -20,8 +24,10 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use axum::extract::rejection::QueryRejection;
-use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::uri::Authority;
+use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -51,6 +57,53 @@ pub fn router(registry: IntrospectionRegistry) -> Router {
         .route("/replay/{name}", get(replay))
         .route("/crash/{name}", get(get_crash))
         .with_state(registry)
+        .layer(middleware::from_fn(only_local))
+}
+
+/// Refuses a request for another host than a loopback one, or from a
+/// browser page that is not on one.
+async fn only_local(request: Request, next: Next) -> Response {
+    match local_caller(request.headers()) {
+        Ok(()) => next.run(request).await,
+        Err(message) => ApiError {
+            status: StatusCode::FORBIDDEN,
+            message,
+        }
+        .into_response(),
+    }
+}
+
+fn local_caller(headers: &HeaderMap) -> Result<(), String> {
+    let text = |name| headers.get(name).map(|value| value.to_str().unwrap_or(""));
+    let host = text(header::HOST).unwrap_or("");
+    let host_is_local = host
+        .parse::<Authority>()
+        .is_ok_and(|authority| is_loopback(authority.host()));
+    if !host_is_local {
+        return Err(format!("host `{host}` is not a loopback address"));
+    }
+    // Browsers send an origin with cross-site requests and every POST.
+    if let Some(origin) = text(header::ORIGIN) {
+        let origin_is_local = origin
+            .parse::<Uri>()
+            .ok()
+            .and_then(|uri| uri.host().map(is_loopback))
+            .unwrap_or(false);
+        if !origin_is_local {
+            return Err(format!("origin `{origin}` is not a loopback address"));
+        }
+    }
+    Ok(())
+}
+
+/// `localhost` or a loopback IP, as a URL writes it (IPv6 in brackets).
+fn is_loopback(host: &str) -> bool {
+    let ip = host.strip_prefix('[').and_then(|ip| ip.strip_suffix(']'));
+    host.eq_ignore_ascii_case("localhost")
+        || ip
+            .unwrap_or(host)
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Names another address to serve on than [`DEFAULT_ADDR`], to run several
@@ -284,12 +337,19 @@ mod tests {
         (status, serde_json::from_slice(&body).unwrap())
     }
 
+    /// The host that a client of the default address sends.
+    const HOST: &str = "127.0.0.1:3737";
+
     fn get(uri: &str) -> Request<Body> {
-        Request::get(uri).body(Body::empty()).unwrap()
+        Request::get(uri)
+            .header("host", HOST)
+            .body(Body::empty())
+            .unwrap()
     }
 
     fn post(uri: &str, body: &str) -> Request<Body> {
         Request::post(uri)
+            .header("host", HOST)
             .header("content-type", "application/json")
             .body(Body::from(body.to_owned()))
             .unwrap()
@@ -350,6 +410,82 @@ mod tests {
         assert!(error("0.0.0.0:3737").ends_with("not a loopback address"));
         assert!(error("192.168.0.2:3737").ends_with("not a loopback address"));
         assert!(error("3737").starts_with("SILON_INTROSPECT_ADDR is `3737`: "));
+    }
+
+    /// `request` with `name` set to `value`, or removed for `None`.
+    fn with_header(
+        mut request: Request<Body>,
+        name: &'static str,
+        value: Option<&str>,
+    ) -> Request<Body> {
+        match value {
+            Some(value) => request.headers_mut().insert(name, value.parse().unwrap()),
+            None => request.headers_mut().remove(name),
+        };
+        request
+    }
+
+    #[tokio::test]
+    async fn only_requests_for_a_loopback_host_are_answered() {
+        let app = router(registry());
+        for host in [
+            "localhost:3737",
+            "LOCALHOST",
+            "127.0.0.1",
+            "127.0.0.2:80",
+            "[::1]:3737",
+        ] {
+            let request = with_header(get("/state/counter"), "host", Some(host));
+            assert_eq!(call(app.clone(), request).await.0, StatusCode::OK, "{host}");
+        }
+
+        // A page that a rebound DNS name points at this server sends its own
+        // name as the host.
+        for host in [
+            Some("attacker.example:3737"),
+            Some("localhost.attacker.example"),
+            Some("127.0.0.1.nip.io"),
+            None,
+        ] {
+            for request in [
+                get("/state/counter"),
+                post("/dispatch/counter", r#""Increment""#),
+            ] {
+                let request = with_header(request, "host", host);
+                let (status, body) = call(app.clone(), request).await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{host:?}");
+                assert!(body["error"].as_str().unwrap().contains("host"), "{body}");
+            }
+        }
+        assert_eq!(
+            call(app, get("/state/counter")).await.1,
+            json!({ "count": 0 })
+        );
+    }
+
+    #[tokio::test]
+    async fn requests_from_pages_on_other_sites_are_refused() {
+        let app = router(registry());
+        let from = |origin| {
+            with_header(
+                post("/dispatch/counter", r#""Increment""#),
+                "origin",
+                Some(origin),
+            )
+        };
+
+        for origin in ["https://attacker.example", "null"] {
+            let (status, body) = call(app.clone(), from(origin)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{origin}");
+            assert!(body["error"].as_str().unwrap().contains("origin"), "{body}");
+        }
+        assert_eq!(
+            call(app.clone(), get("/state/counter")).await.1,
+            json!({ "count": 0 })
+        );
+
+        let (status, body) = call(app, from("http://localhost:5173")).await;
+        assert_eq!((status, body), (StatusCode::OK, json!({ "count": 1 })));
     }
 
     #[tokio::test]
@@ -470,7 +606,7 @@ mod tests {
         // Revision 7 is not the current one, so the answer comes at once.
         stream
             .write_all(
-                b"GET /history/counter?after=7 HTTP/1.1\r\nHost: app\r\nConnection: close\r\n\r\n",
+                b"GET /history/counter?after=7 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
             )
             .unwrap();
         let mut response = String::new();
