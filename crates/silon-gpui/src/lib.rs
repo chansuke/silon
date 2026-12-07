@@ -24,7 +24,7 @@ pub use store::Store;
 #[cfg(feature = "introspect")]
 pub use crash::crash_file;
 #[cfg(feature = "introspect")]
-pub use history::HISTORY_CAPACITY;
+pub use history::{HISTORY_BYTES, HISTORY_CAPACITY};
 pub use silon_core::{Command, EffectRunner, Feature};
 #[cfg(feature = "introspect")]
 pub use silon_introspect::{IntrospectionRegistry, StoreHandle};

@@ -72,4 +72,54 @@ proptest! {
         }
         prop_assert!(history.entries().count() <= capacity);
     }
+
+    /// Folding the oldest entries at any point keeps every listed entry
+    /// replaying to the state right after it.
+    #[test]
+    fn folding_the_oldest_keeps_the_replay(
+        base in any::<u64>(),
+        steps in prop::collection::vec((any::<u8>(), 0_usize..3), 0..40),
+    ) {
+        let mut history = History::new(base, 8);
+        let mut states = vec![base];
+        let mut state = base;
+        for &(entry, folds) in &steps {
+            apply(&mut state, &entry).unwrap();
+            history.record(Some(entry), &state, apply);
+            states.push(state);
+            for _ in 0..folds {
+                let first = history.first_seq();
+                let listed = history.len();
+                prop_assert!(history.fold_oldest(&state, apply));
+                prop_assert_eq!(history.len(), listed.saturating_sub(1));
+                prop_assert_eq!(history.first_seq(), first + u64::from(listed > 0));
+            }
+            prop_assert_eq!(history.is_empty(), history.entries().next().is_none());
+            prop_assert_eq!(history.base(), &states[history.first_seq() as usize]);
+            prop_assert_eq!(history.replay(None, apply), Ok(state));
+        }
+    }
+}
+
+#[test]
+fn replacing_the_last_entry_gives_back_the_one_it_replaced() {
+    let mut history = History::new(0, 4);
+    assert_eq!(history.replace_last(1), Err(1));
+    history.record(Some(1), &1, apply);
+    assert_eq!(history.replace_last(2), Ok(1));
+    assert_eq!(history.entries().collect::<Vec<_>>(), [(0, &2)]);
+}
+
+#[test]
+fn an_oldest_entry_that_cannot_be_applied_restarts_at_the_current_state() {
+    let mut history = History::new(0_u64, 4);
+    history.record(Some(1_u8), &1, apply);
+    history.record(Some(2), &33, apply);
+
+    assert!(!history.fold_oldest(&33, |_, _| Err("broken".into())));
+
+    assert_eq!(
+        (history.base(), history.len(), history.first_seq()),
+        (&33, 0, 2)
+    );
 }

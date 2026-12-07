@@ -11,12 +11,17 @@ use tokio::sync::watch;
 /// Number of actions a store keeps before folding the oldest into the base.
 pub const HISTORY_CAPACITY: usize = 256;
 
+/// Number of bytes of JSON the listed actions and effects may take before the
+/// oldest are folded into the base. The newest action is listed whatever its
+/// size.
+pub const HISTORY_BYTES: usize = 8 << 20;
+
 /// A [`History`] of actions serialized as JSON, each with the effects it
 /// emitted. The follow-up actions of the effects are recorded like any other.
 pub(crate) struct ActionHistory<F: Feature> {
     history: History<F::State, Logged>,
     /// Serializes the effects of an action.
-    effects_json: fn(&[F::Effect]) -> Value,
+    effects_json: fn(&[F::Effect]) -> String,
     /// The coalesce key of the last action.
     last_key: Option<String>,
     /// How many actions were recorded, including those whose place another
@@ -45,10 +50,41 @@ impl Recorded {
     }
 }
 
-/// An action and the effects it emitted, as JSON.
+/// An action and the effects it emitted, as JSON. The effects stay text
+/// until they are listed: a snapshot in an effect takes several times its
+/// size as a [`Value`].
 struct Logged {
     action: Value,
-    effects: Value,
+    effects: String,
+    /// Bytes of JSON the action and the effects take.
+    bytes: usize,
+}
+
+impl Logged {
+    fn new(action: Value, effects: String) -> Self {
+        let mut length = JsonLength(effects.len());
+        // Writing to a counter cannot fail.
+        let _ = serde_json::to_writer(&mut length, &action);
+        Self {
+            action,
+            effects,
+            bytes: length.0,
+        }
+    }
+}
+
+/// Counts the bytes written to it.
+struct JsonLength(usize);
+
+impl std::io::Write for JsonLength {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Applies an action stored as JSON. Its effects are discarded: they already
@@ -67,7 +103,9 @@ impl<F: Feature> ActionHistory<F> {
     {
         Self {
             history: History::new(base, HISTORY_CAPACITY),
-            effects_json: |effects| serde_json::to_value(effects).unwrap_or(Value::Null),
+            effects_json: |effects| {
+                serde_json::to_string(effects).unwrap_or_else(|_| "null".into())
+            },
             last_key: None,
             revision: watch::Sender::new(0),
             crash_file: None,
@@ -102,18 +140,25 @@ impl<F: Feature> ActionHistory<F> {
         self.revision.send_modify(|revision| *revision += 1);
         let coalesces = key.is_some() && key == self.last_key;
         self.last_key = key;
-        let action = action.map(|action| Logged {
-            action,
-            effects: (self.effects_json)(effects),
-        });
+        let action = action.map(|action| Logged::new(action, (self.effects_json)(effects)));
         let entry = match action {
             Ok(action) if coalesces => match self.history.replace_last(action) {
-                Ok(()) => return,
-                Err(action) => Some(action),
+                Ok(_) => None,
+                Err(action) => Some(Some(action)),
             },
-            action => action.ok(),
+            action => Some(action.ok()),
         };
-        self.history.record(entry, current, apply::<F>);
+        if let Some(entry) = entry {
+            self.history.record(entry, current, apply::<F>);
+        }
+        while self.history.len() > 1 && self.bytes() > HISTORY_BYTES {
+            self.history.fold_oldest(current, apply::<F>);
+        }
+    }
+
+    /// Bytes of JSON the listed actions and effects take.
+    fn bytes(&self) -> usize {
+        self.history.entries().map(|(_, logged)| logged.bytes).sum()
     }
 
     /// `{"base": state, "dropped": n, "revision": n, "entries": [{"seq": n, "action": action, "effects": [effect]}]}`.
@@ -121,9 +166,17 @@ impl<F: Feature> ActionHistory<F> {
         let entries: Vec<Value> = self
             .history
             .entries()
-            .map(|(seq, Logged { action, effects })| {
-                json!({ "seq": seq, "action": action, "effects": effects })
-            })
+            .map(
+                |(
+                    seq,
+                    Logged {
+                        action, effects, ..
+                    },
+                )| {
+                    let effects: Value = serde_json::from_str(effects).unwrap_or(Value::Null);
+                    json!({ "seq": seq, "action": action, "effects": effects })
+                },
+            )
             .collect();
         json!({
             "base": serde_json::to_value(self.history.base()).unwrap_or(Value::Null),
@@ -215,6 +268,112 @@ mod tests {
                 Copy => None,
             }
         }
+    }
+
+    /// Emits a copy of its state, which grows by a mebibyte per action.
+    struct Snapshots;
+
+    #[derive(Debug, Serialize, Deserialize, JsonSchema)]
+    struct Grow;
+
+    impl Feature for Snapshots {
+        type State = usize;
+        type Action = Grow;
+        type Effect = String;
+        type Subscription = std::convert::Infallible;
+
+        fn update(size: &mut usize, Grow: Grow) -> Command<String> {
+            *size += 1;
+            Command::perform("x".repeat(1 << 20))
+        }
+    }
+
+    #[test]
+    fn large_effects_keep_the_history_within_its_byte_budget() {
+        let mut history = ActionHistory::<Snapshots>::new(0);
+        let mut state = 0;
+        let count = 2 * HISTORY_BYTES / (1 << 20);
+        for _ in 0..count {
+            let effects = Snapshots::update(&mut state, Grow).into_effects();
+            history.record(Recorded::new::<Snapshots>(&Grow), &effects, &state);
+        }
+
+        let json = history.to_json();
+        let listed = json["entries"].as_array().unwrap().len();
+        assert!(listed > 0, "{listed}");
+        let bytes = serde_json::to_string(&json["entries"]).unwrap().len();
+        assert!(bytes <= HISTORY_BYTES, "{bytes} bytes in {listed} entries");
+        assert_eq!(json["dropped"], json!(count - listed));
+        assert_eq!(history.replay(None), Ok(state));
+    }
+
+    /// Keeps the length of the text pasted last.
+    struct Paste;
+
+    #[derive(Debug, Serialize, Deserialize, JsonSchema)]
+    struct Text(String);
+
+    impl Feature for Paste {
+        type State = usize;
+        type Action = Text;
+        type Effect = ();
+        type Subscription = std::convert::Infallible;
+
+        fn update(length: &mut usize, Text(text): Text) -> Command<()> {
+            *length = text.len();
+            Command::none()
+        }
+    }
+
+    #[test]
+    fn large_actions_count_towards_the_budget() {
+        let mut history = ActionHistory::<Paste>::new(0);
+        let mut state = 0;
+        for _ in 0..2 * HISTORY_BYTES / (1 << 20) {
+            let text = Text("x".repeat(1 << 20));
+            let recorded = Recorded::new::<Paste>(&text);
+            let _ = Paste::update(&mut state, text);
+            history.record(recorded, &[], &state);
+        }
+
+        // Each entry is the quoted text and `[]`.
+        let fit = HISTORY_BYTES / ((1 << 20) + 2 + 2);
+        assert_eq!(history.to_json()["entries"].as_array().unwrap().len(), fit);
+        assert_eq!(history.replay(None), Ok(state));
+    }
+
+    #[test]
+    fn entries_that_take_exactly_the_budget_are_all_listed() {
+        let mut history = ActionHistory::<Digits>::new(String::new());
+        // `1` and `[0,0,…]` with n zeros take 1 + 2n + 1 bytes.
+        let effects = vec![0; HISTORY_BYTES / 4 - 1];
+        history.record(
+            Recorded::new::<Digits>(&Push(1)),
+            &effects,
+            &"1".to_string(),
+        );
+        history.record(
+            Recorded::new::<Digits>(&Push(2)),
+            &effects,
+            &"12".to_string(),
+        );
+
+        assert_eq!(history.to_json()["dropped"], json!(0));
+        assert_eq!(history.replay(Some(0)), Ok("1".to_string()));
+    }
+
+    #[test]
+    fn an_entry_larger_than_the_budget_is_still_listed() {
+        let mut history = ActionHistory::<Digits>::new(String::new());
+        let effects = vec![0; HISTORY_BYTES];
+        history.record(
+            Recorded::new::<Digits>(&Push(1)),
+            &effects,
+            &"1".to_string(),
+        );
+
+        assert_eq!(history.to_json()["entries"][0]["action"], json!(1));
+        assert_eq!(history.replay(None), Ok("1".to_string()));
     }
 
     #[test]

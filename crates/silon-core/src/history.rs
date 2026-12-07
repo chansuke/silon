@@ -91,26 +91,51 @@ impl<S: Clone, E> History<S, E> {
         if self.capacity == 0 {
             return self.restart_at(current);
         }
-        if self.entries.len() == self.capacity
-            && let Some(oldest) = self.entries.pop_front()
-            && apply(&mut self.base, &oldest).is_err()
-        {
-            return self.restart_at(current);
+        // A restart lands on `current`, which already includes this entry.
+        if self.entries.len() == self.capacity && !self.fold_oldest(current, &mut apply) {
+            return;
         }
         self.entries.push_back(entry);
     }
 
+    /// Applies the oldest listed entry to the base and stops listing it, to
+    /// bound what the entries take by another measure than their number.
+    /// `current` is the state after the newest entry: if the oldest cannot be
+    /// applied, the history restarts there, as in [`record`](Self::record),
+    /// and this returns `false`.
+    pub fn fold_oldest(
+        &mut self,
+        current: &S,
+        mut apply: impl FnMut(&mut S, &E) -> Result<(), String>,
+    ) -> bool {
+        if let Some(oldest) = self.entries.pop_front()
+            && apply(&mut self.base, &oldest).is_err()
+        {
+            self.restart_at(current);
+            return false;
+        }
+        true
+    }
+
     /// Puts `entry` in place of the newest one, under the same sequence
-    /// number, or gives it back when none is listed. Applying `entry` after
-    /// the one it replaces must give the same state as applying it alone.
-    pub fn replace_last(&mut self, entry: E) -> Result<(), E> {
+    /// number, and returns the one it replaced, or gives `entry` back when
+    /// none is listed. Applying `entry` after the one it replaces must give
+    /// the same state as applying it alone.
+    pub fn replace_last(&mut self, entry: E) -> Result<E, E> {
         match self.entries.back_mut() {
-            Some(last) => {
-                *last = entry;
-                Ok(())
-            }
+            Some(last) => Ok(std::mem::replace(last, entry)),
             None => Err(entry),
         }
+    }
+
+    /// Number of listed entries.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether no entry is listed.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 
     fn restart_at(&mut self, current: &S) {
@@ -226,7 +251,7 @@ mod tests {
     fn replacing_the_last_entry_keeps_its_seq() {
         let (mut history, _) = history_of(&[1, 2, 3], 2);
 
-        assert_eq!(history.replace_last(4), Ok(()));
+        assert_eq!(history.replace_last(4), Ok(3));
 
         assert_eq!(listed(&history), [(1, 2), (2, 4)]);
         assert_eq!(history.replay(None, push), Ok("124".to_string()));
