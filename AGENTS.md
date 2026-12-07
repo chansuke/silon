@@ -80,7 +80,7 @@ Silon provides an opt-in introspection bridge behind the `introspect` Cargo feat
 - **Runtime Verification Flow** (when testing GUI behavior):
   1. Start the app with `--features introspect`.
   2. Query `GET /state/<feature>` to inspect current JSON state.
-  3. Run several apps at once with `SILON_INTROSPECT_ADDR` (loopback only). Apps start the server with `silon_introspect::serve`.
+  3. Run several apps at once with `SILON_INTROSPECT_ADDR` (loopback only). Apps start the server with `silon_introspect::serve`. Send requests to `127.0.0.1`, `[::1]` or `localhost`: the server answers `403` to any other host, and to a browser `Origin` that is not one of these.
   4. Send `POST /dispatch/<feature>` with a valid `Action` JSON payload to trigger deterministic transitions and verify the returned state.
   5. To wait for what happens next instead of polling, pass the `revision` of `GET /history/<feature>` back as `?after=<revision>`. It answers as soon as the history has another revision, or unchanged after 10 seconds. Leave `after` out once the app has restarted.
      A `503` that says the store did not answer means its main thread was busy or stuck for 3 seconds. A wait with `after` checks that every second.

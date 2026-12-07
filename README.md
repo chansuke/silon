@@ -61,7 +61,9 @@ export VK_DRIVER_FILES=$(nix build --no-link --print-out-paths nixpkgs#mesa)/sha
 ## Introspection
 
 Apps serve on `127.0.0.1:3737`. To run several at once, give the others another
-loopback address in `SILON_INTROSPECT_ADDR`.
+loopback address in `SILON_INTROSPECT_ADDR`. The server answers only requests
+sent to `localhost` or a loopback IP, and refuses browser pages from other
+sites, so a web page cannot drive the app.
 
 ```sh
 curl http://127.0.0.1:3737/state/counter
