@@ -83,7 +83,7 @@ Silon provides an opt-in introspection bridge behind the `introspect` Cargo feat
   3. Run several apps at once with `SILON_INTROSPECT_ADDR` (loopback only). Apps start the server with `silon_introspect::serve`.
   4. Send `POST /dispatch/<feature>` with a valid `Action` JSON payload to trigger deterministic transitions and verify the returned state.
   5. To wait for what happens next instead of polling, pass the `revision` of `GET /history/<feature>` back as `?after=<revision>`. It answers as soon as the history has another revision, or unchanged after 10 seconds. Leave `after` out once the app has restarted.
-     A `503` that says the store did not answer means its main thread was busy or stuck for 3 seconds. A wait with `after` checks that every second.
+     A `503` that says the store did not answer means its main thread was busy or stuck for 3 seconds. A dispatch answered this way is not applied later, so it is safe to send again. A wait with `after` checks that every second.
   6. If `update` panicked, start the app again and read `GET /crash/<feature>`. It gives the history before the panic and the action that caused it, or `null`.
 
 ---

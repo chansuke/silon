@@ -91,6 +91,8 @@ impl StoreHandle {
 
     /// Deserializes `action_json` into the store's action type, dispatches it
     /// and returns the state right after `update` (before any effect completes).
+    /// If this future is dropped before the store takes the command (the
+    /// server stops waiting after [`ANSWER_WAIT`]), the action is not applied.
     pub async fn dispatch_json(
         &self,
         action_json: serde_json::Value,
