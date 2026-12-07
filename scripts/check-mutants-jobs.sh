@@ -18,7 +18,7 @@ if [[ $(grep -cE '^ +- \{? ?name: [^,]+, shard:' "$workflow") -ne $(grep -c . <<
   fail "$workflow has a job this script cannot read"
 fi
 
-crates=$(cargo tree --locked --workspace --depth 0 --prefix none -e normal | awk 'NF { print $1 }' | sort -u)
+crates=$("$(dirname "$0")/workspace-crates.sh")
 expected=$(grep -vE '^silon-ui$|-app$' <<<"$crates")
 listed=$(cut -d' ' -f2- <<<"$jobs" | tr ' ' '\n' | sort -u)
 
