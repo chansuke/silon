@@ -27,10 +27,10 @@ impl TimetrackRunner {
 
 /// The local wall clock now.
 fn read_clock() -> Clock {
-    let now = chrono::Local::now();
+    let now = jiff::Zoned::now();
     Clock {
-        now: Millis(now.timestamp_millis()),
-        utc_offset_minutes: now.offset().local_minus_utc() / 60,
+        now: Millis(now.timestamp().as_millisecond()),
+        utc_offset_minutes: now.offset().seconds() / 60,
     }
 }
 
