@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="assets/banner.png" alt="Silon: deterministic desktop apps on GPUI, built with The Elm Architecture" width="800">
+  <img src="https://raw.githubusercontent.com/chansuke/silon/main/assets/banner.png" alt="Silon: deterministic desktop apps on GPUI, built with The Elm Architecture" width="800">
 </p>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/chansuke/silon/ci.yml?branch=main&label=CI&labelColor=3A3F48)](https://github.com/chansuke/silon/actions/workflows/ci.yml)
 [![License: 0BSD](https://img.shields.io/badge/license-0BSD-3B4CE0?labelColor=3A3F48)](#license)
-[![Pull requests: not accepted](https://img.shields.io/badge/pull%20requests-not%20accepted-5B616E?labelColor=3A3F48)](CONTRIBUTING.md)
+[![Pull requests: not accepted](https://img.shields.io/badge/pull%20requests-not%20accepted-5B616E?labelColor=3A3F48)](https://github.com/chansuke/silon/blob/main/CONTRIBUTING.md)
 
 A deterministic desktop application framework on top of
 [GPUI](https://www.gpui.rs/), using The Elm Architecture. Business logic is a
@@ -21,7 +21,7 @@ expose its state and actions to coding agents over HTTP or MCP.
 | `silon-mcp` | An MCP server over stdio that forwards to the HTTP API. |
 | `silon-ui` | Theme tokens and primitives. The `components` feature adds `TextInput`. |
 
-The architecture rules are in [AGENTS.md](AGENTS.md).
+The architecture rules are in [AGENTS.md](https://github.com/chansuke/silon/blob/main/AGENTS.md).
 
 ## Use in your app
 
@@ -105,9 +105,9 @@ From this repository, `cargo build -p silon-mcp` builds it in `target/debug`.
 ## Contributing
 
 Silon does not accept pull requests. Bug reports are welcome as issues. See
-[CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+[CONTRIBUTING.md](https://github.com/chansuke/silon/blob/main/CONTRIBUTING.md) and [SECURITY.md](https://github.com/chansuke/silon/blob/main/SECURITY.md).
 
 ## License
 
-[0BSD](LICENSE). You can use, copy, modify and distribute Silon without
+[0BSD](https://github.com/chansuke/silon/blob/main/LICENSE). You can use, copy, modify and distribute Silon without
 attribution.
