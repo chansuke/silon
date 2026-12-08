@@ -25,6 +25,9 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "0BSD"
+repository = "https://github.com/chansuke/silon"
+readme = "README.md"
+# The examples are not published; each library crate sets `publish = true`.
 publish = false
 
 # Kani sets `cfg(kani)` when it builds the proof harnesses.
@@ -32,10 +35,10 @@ publish = false
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [workspace.dependencies]
-silon-core = { path = "crates/silon-core" }
-silon-introspect = { path = "crates/silon-introspect" }
-silon-gpui = { path = "crates/silon-gpui" }
-silon-ui = { path = "crates/silon-ui" }
+silon-core = { version = "0.1.0", path = "crates/silon-core" }
+silon-introspect = { version = "0.1.0", path = "crates/silon-introspect" }
+silon-gpui = { version = "0.1.0", path = "crates/silon-gpui" }
+silon-ui = { version = "0.1.0", path = "crates/silon-ui" }
 counter-core = { path = "examples/counter/counter-core" }
 todo-core = { path = "examples/todo/todo-core" }
 herdboard-core = { path = "examples/herdboard/herdboard-core" }

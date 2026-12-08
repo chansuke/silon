@@ -4,7 +4,14 @@ description = "GPUI bridge for Silon: Store, Dispatcher, FeatureView and Feature
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["gpui", "tea", "elm-architecture", "gui", "desktop"]
+categories = ["gui"]
+publish = true
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints]
 workspace = true
