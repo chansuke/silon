@@ -1,8 +1,8 @@
 //! `KeyCapture` takes focus when clicked and reports keys only while focused.
 
 use gpui::{
-    AppContext, Entity, Modifiers, ParentElement, TestAppContext, VisualTestContext, WindowOptions,
-    point, px,
+    AppContext, Bounds, Entity, InteractiveElement, Modifiers, ParentElement, Styled,
+    TestAppContext, VisualTestContext, WindowOptions, div, point, px,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -195,4 +195,51 @@ fn only_the_platform_shortcut_is_a_paste() {
         assert!(press("insert", false, true, false).is_paste());
         assert!(!press("insert", true, true, false).is_paste());
     }
+}
+
+struct BareView;
+
+impl FeatureView<Keys> for BareView {
+    fn view(
+        _log: &Vec<String>,
+        dispatcher: Dispatcher<Pressed>,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::App,
+    ) -> impl gpui::IntoElement + use<> {
+        KeyCapture::new("bare-keys")
+            .bare()
+            .fill()
+            .on_key(dispatcher.map(|press: KeyPress| Pressed::Key {
+                key: press.key,
+                text: press.text,
+                ctrl: press.ctrl,
+            }))
+            .child(div().size_full().debug_selector(|| "bare-child".into()))
+    }
+}
+
+#[gpui::test]
+fn bare_and_fill_keep_the_exact_bounds_and_capture_keys(cx: &mut TestAppContext) {
+    let store = cx.new(|cx| KeysStore::new(Vec::new(), NoEffects, cx));
+    let window = cx.update(|cx| {
+        silon_ui::init(cx);
+        let store = store.clone();
+        cx.open_window(WindowOptions::default(), |_, cx| {
+            cx.new(|cx| FeatureRoot::<_, _, BareView>::new(store, cx))
+        })
+        .unwrap()
+    });
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    cx.run_until_parked();
+
+    let viewport = cx.update(|window, _| window.viewport_size());
+    assert_eq!(
+        cx.debug_bounds("bare-child").unwrap(),
+        Bounds::new(point(px(0.), px(0.)), viewport)
+    );
+
+    cx.simulate_click(point(px(1.), px(1.)), Modifiers::none());
+    cx.simulate_keystrokes("z");
+    cx.run_until_parked();
+    assert_eq!(log(&store, cx), [r#"z Some("z")"#]);
 }

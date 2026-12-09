@@ -90,7 +90,9 @@ pub struct KeyCapture {
     on_copy: Option<Dispatcher<()>>,
     caret: Option<Caret>,
     autofocus: bool,
+    fill: bool,
     grow: bool,
+    bare: bool,
     children: Vec<AnyElement>,
 }
 
@@ -104,7 +106,9 @@ impl KeyCapture {
             on_copy: None,
             caret: None,
             autofocus: false,
+            fill: false,
             grow: false,
+            bare: false,
             children: Vec::new(),
         }
     }
@@ -151,9 +155,22 @@ impl KeyCapture {
         self
     }
 
+    /// Takes the full size of its parent.
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
+        self
+    }
+
     /// Takes the remaining space of its parent.
     pub fn grow(mut self) -> Self {
         self.grow = true;
+        self
+    }
+
+    /// Leaves off the padding, background, border and rounding so children
+    /// share the area's exact bounds.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
 }
@@ -436,12 +453,15 @@ impl RenderOnce for KeyCapture {
                     cx.stop_propagation();
                 }
             })
+            .when(self.fill, |d| d.size_full())
             .when(self.grow, |d| d.flex_1().min_w_0().min_h_0())
-            .p(theme.space(Space::Md))
-            .bg(theme.colors.background)
-            .border_1()
-            .border_color(border)
-            .rounded(theme.radius_md)
+            .when(!self.bare, |d| {
+                d.p(theme.space(Space::Md))
+                    .bg(theme.colors.background)
+                    .border_1()
+                    .border_color(border)
+                    .rounded(theme.radius_md)
+            })
             .children(text_input)
             .children(self.children)
             .children(composing)
