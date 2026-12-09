@@ -16,10 +16,10 @@ expose its state and actions to coding agents over HTTP or MCP.
 | Crate | What it holds |
 | --- | --- |
 | `silon-core` | `Feature`, `Command`, `EffectRunner`, `TestHarness`. No GPUI, no IO. |
-| `silon-gpui` | `Store`, `Dispatcher`, `FeatureView`, `FeatureRoot`. |
+| `silon-gpui` | `Store`, `Dispatcher`, `FeatureView`, `FeatureRoot`, `WindowSlot`. |
 | `silon-introspect` | The HTTP API, behind the `introspect` feature of `silon-gpui`. |
 | `silon-mcp` | An MCP server over stdio that forwards to the HTTP API. |
-| `silon-ui` | Theme tokens and primitives. The `components` feature adds `TextInput`. |
+| `silon-ui` | Theme tokens and primitives (`KeyCapture`, `SizeObserver`, `TextGrid`, ...). The `components` feature adds `TextInput`. |
 
 The architecture rules are in [AGENTS.md](https://github.com/chansuke/silon/blob/main/AGENTS.md).
 
@@ -36,6 +36,16 @@ cargo install silon-mcp                  # the MCP server for agents
 
 To serve the HTTP API, give `<app>-app` an `introspect` feature that turns on
 `silon-gpui/introspect`, as the examples do.
+
+Test `<app>-core` headlessly with `silon_core::TestHarness`:
+
+```rust
+let mut harness = silon_core::TestHarness::<Counter>::new(CounterState::default());
+harness.send(CounterAction::Increment);
+assert_eq!(harness.state.count, 1);
+assert_eq!(harness.take_effects(), vec![CounterEffect::Persist(1)]);
+assert!(harness.subscriptions().is_empty());
+```
 
 ## Build and run
 
