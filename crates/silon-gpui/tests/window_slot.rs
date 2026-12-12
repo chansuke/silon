@@ -122,6 +122,7 @@ impl FeatureView<Doc> for DocView {
 #[gpui::test]
 fn prompt_and_close_work_when_triggered_from_a_window_event(cx: &mut TestAppContext) {
     let slot = WindowSlot::new();
+    assert_eq!(format!("{slot:?}"), "WindowSlot(None)");
     let store = cx.new(|cx| {
         Store::new(
             DocState::default(),
@@ -141,6 +142,10 @@ fn prompt_and_close_work_when_triggered_from_a_window_event(cx: &mut TestAppCont
         .unwrap();
     slot.set(window);
     assert!(slot.get() == Some(window.into()));
+    assert_eq!(
+        format!("{slot:?}"),
+        format!("WindowSlot(Some({:?}))", window.window_id())
+    );
 
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     cx.run_until_parked();
@@ -174,6 +179,7 @@ fn prompt_and_close_work_when_triggered_from_a_window_event(cx: &mut TestAppCont
 #[gpui::test]
 fn an_empty_or_cleared_slot_does_nothing_and_resolves_to_none(cx: &mut TestAppContext) {
     let slot = WindowSlot::new();
+    assert_eq!(format!("{slot:?}"), "WindowSlot(None)");
     let store = cx.new(|cx| {
         Store::new(
             DocState::default(),
