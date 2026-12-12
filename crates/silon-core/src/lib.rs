@@ -9,6 +9,36 @@
 //! A runner speaks to a peer through a sans-IO [`Protocol`] run by
 //! [`converse`], and reaches an open stream from an effect through
 //! [`Mailboxes`].
+//!
+//! Drive any feature in a unit test without a window using [`TestHarness`]:
+//!
+//! ```
+//! use schemars::JsonSchema;
+//! use serde::{Deserialize, Serialize};
+//! use silon_core::{Command, Feature, NoEffect, TestHarness};
+//!
+//! struct Toggle;
+//!
+//! #[derive(Debug, Serialize, Deserialize, JsonSchema)]
+//! enum Action { Flip }
+//!
+//! impl Feature for Toggle {
+//!     type State = bool;
+//!     type Action = Action;
+//!     type Effect = NoEffect;
+//!     type Subscription = std::convert::Infallible;
+//!
+//!     fn update(on: &mut bool, Action::Flip: Action) -> Command<NoEffect> {
+//!         *on = !*on;
+//!         Command::none()
+//!     }
+//! }
+//!
+//! let mut harness = TestHarness::<Toggle>::new(false);
+//! harness.send(Action::Flip);
+//! assert!(harness.state);
+//! assert!(harness.take_effects().is_empty());
+//! ```
 
 mod harness;
 mod history;

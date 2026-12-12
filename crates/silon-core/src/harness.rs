@@ -1,6 +1,40 @@
 use crate::Feature;
 
 /// Drives a [`Feature`] headlessly, recording every emitted effect.
+///
+/// Send actions with [`send`](Self::send), inspect the current [`state`](Self::state)
+/// field directly, and drain emitted effects with [`take_effects`](Self::take_effects).
+///
+/// ```
+/// use schemars::JsonSchema;
+/// use serde::{Deserialize, Serialize};
+/// use silon_core::{Command, Feature, TestHarness};
+///
+/// struct Counter;
+///
+/// #[derive(Debug, Serialize, Deserialize, JsonSchema)]
+/// enum Action { Inc }
+///
+/// #[derive(Debug, PartialEq)]
+/// enum Effect { Save(i32) }
+///
+/// impl Feature for Counter {
+///     type State = i32;
+///     type Action = Action;
+///     type Effect = Effect;
+///     type Subscription = std::convert::Infallible;
+///
+///     fn update(state: &mut i32, Action::Inc: Action) -> Command<Effect> {
+///         *state += 1;
+///         Command::perform(Effect::Save(*state))
+///     }
+/// }
+///
+/// let mut harness = TestHarness::<Counter>::new(0);
+/// harness.send(Action::Inc).send(Action::Inc);
+/// assert_eq!(harness.state, 2);
+/// assert_eq!(harness.take_effects(), vec![Effect::Save(1), Effect::Save(2)]);
+/// ```
 pub struct TestHarness<F: Feature> {
     pub state: F::State,
     pub emitted_effects: Vec<F::Effect>,

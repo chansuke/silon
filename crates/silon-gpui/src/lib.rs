@@ -15,11 +15,13 @@ mod introspect;
 mod root;
 mod runner;
 mod store;
+mod window;
 
 pub use dispatcher::Dispatcher;
 pub use root::{FeatureRoot, FeatureView};
 pub use runner::AppEffectRunner;
 pub use store::Store;
+pub use window::WindowSlot;
 
 #[cfg(feature = "introspect")]
 pub use crash::crash_file;

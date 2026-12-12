@@ -49,7 +49,7 @@ All application logic MUST follow the unidirectional data flow: `Action -> updat
 - To write to an open stream (keys to a terminal, frames to a socket), open a `silon_core::Mailbox` in `subscribe` under the subscription value and `post` to it from `run` by the same value. Post in `run` itself, not in the future it returns, so messages keep dispatch order. The store opens subscriptions before it runs effects, so an update may open a stream and post to it at once (e.g., a new session and its size).
 - Protocol logic (framing, parsing, handshakes) MUST be a `silon_core::Protocol` in `<app>-core`, tested by feeding it bytes and reading the `Exchange`. The runner only connects and hands the connection to `silon_core::converse`.
 - An engine that needs a native library or is `!Send` (e.g., libghostty-vt) lives in `<app>-engine` behind a sans-IO wrapper tested with bytes. `<app>-app` runs it on a thread its subscription owns. The thread only moves bytes between the engine, the IO and the mailbox.
-- A runner with an effect that needs GPUI's `App` (clipboard, opening a URL) MUST implement `silon_gpui::AppEffectRunner` instead of `EffectRunner` and handle every effect in one `match` without a wildcard arm. Its `run` is called on the main thread: keep it short and do IO in the future it returns.
+- A runner with an effect that needs GPUI's `App` (clipboard, opening a URL) MUST implement `silon_gpui::AppEffectRunner` instead of `EffectRunner` and handle every effect in one `match` without a wildcard arm. Its `run` is called on the main thread: keep it short and do IO in the future it returns. When an effect needs the window (prompts, title updates, closing it), share a `silon_gpui::WindowSlot` with the runner, bind it with `set` after `open_window`, and act on it through `defer` or `request`.
 - Waiting (retry delays, timeouts) MUST be an `Effect` whose completion is an `Action`. A runner MUST NOT sleep on its own, so the state always shows what it waits for.
 - `Store<F, R>` is the sole owner of `cx.spawn()` and `cx.notify()`. Application code **MUST NOT** call `cx.notify()` manually.
 
@@ -65,7 +65,7 @@ All application logic MUST follow the unidirectional data flow: `Action -> updat
    - **Stateless primitives** (`Stack`, `Row`, `Panel`, `Button`, `Text`, `Badge`): Build/use from `silon-ui` with semantic design tokens. Avoid raw hex colors or ad-hoc pixel layouts in app views.
    - **Complex stateful widgets** (IME-aware `TextInput`, `CodeEditor`, `VirtualTable`, `DatePicker`): Wrap `gpui-component` inside dedicated adapters in `silon-ui`. Keep ephemeral UI state (cursor, IME composition) local to the widget and emit `Action` via `Dispatcher` only on meaningful state transitions (e.g., `on_change`, `on_submit`, `on_blur`).
 3. **Layout Size**:
-   - Views MUST NOT read the window or layout size while rendering. A primitive reports the size it was laid out at as an action (e.g., `TextGrid::fit` for columns and rows), and the state decides what to do with it.
+   - Views MUST NOT read the window or layout size while rendering. A primitive reports the size it was laid out at as an action (e.g., `SizeObserver` for logical pixels, or `TextGrid::fit` for columns and rows), and the state decides what to do with it.
 4. **Composition**:
    - For nested features, transform child actions to parent actions using `Dispatcher::map` rather than passing parent stores down.
 
