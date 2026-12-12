@@ -14,7 +14,7 @@ workspace = true
 introspect = ["silon-gpui/introspect", "dep:silon-introspect"]
 
 [dependencies]
-jiff = "0.2"
+jiff = "1.1"
 gpui.workspace = true
 serde_json.workspace = true
 silon-core.workspace = true
