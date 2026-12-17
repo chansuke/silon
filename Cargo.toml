@@ -47,7 +47,7 @@ terminal-core = { path = "examples/terminal/terminal-core" }
 terminal-engine = { path = "examples/terminal/terminal-engine" }
 timetrack-core = { path = "examples/timetrack/timetrack-core" }
 
-gpui = "0.2.2"
+gpui = "0.3.0"
 # 0.5.1 is the last release built on crates.io gpui 0.2; 0.6+ uses the gpui-pre fork.
 gpui-component = "=0.5.1"
 schemars = "1"
