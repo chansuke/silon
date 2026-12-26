@@ -132,14 +132,13 @@ fn prompt_and_close_work_when_triggered_from_a_window_event(cx: &mut TestAppCont
             cx,
         )
     });
-    let window = cx
-        .update(|cx| {
-            let store = store.clone();
-            cx.open_window(WindowOptions::default(), |_, cx| {
-                cx.new(|cx| FeatureRoot::<_, _, DocView>::new(store, cx))
-            })
+    let opening = cx.update(|cx| {
+        let store = store.clone();
+        cx.open_window(WindowOptions::default(), |_, cx| {
+            cx.new(|cx| FeatureRoot::<_, _, DocView>::new(store, cx))
         })
-        .unwrap();
+    });
+    let window = cx.foreground_executor.block_test(opening).unwrap();
     slot.set(window);
     assert!(slot.get() == Some(window.into()));
     assert_eq!(
@@ -197,14 +196,13 @@ fn an_empty_or_cleared_slot_does_nothing_and_resolves_to_none(cx: &mut TestAppCo
     cx.run_until_parked();
     assert_eq!(store.read_with(cx, |store, _| store.state().missing), 1);
 
-    let window = cx
-        .update(|cx| {
-            let store = store.clone();
-            cx.open_window(WindowOptions::default(), |_, cx| {
-                cx.new(|cx| FeatureRoot::<_, _, DocView>::new(store, cx))
-            })
+    let opening = cx.update(|cx| {
+        let store = store.clone();
+        cx.open_window(WindowOptions::default(), |_, cx| {
+            cx.new(|cx| FeatureRoot::<_, _, DocView>::new(store, cx))
         })
-        .unwrap();
+    });
+    let window = cx.foreground_executor.block_test(opening).unwrap();
     slot.set(window);
     slot.clear();
     assert!(slot.get().is_none());

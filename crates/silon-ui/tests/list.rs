@@ -70,14 +70,14 @@ fn drawn(cx: &mut VisualTestContext) -> Vec<usize> {
 #[gpui::test]
 fn only_rows_in_view_are_drawn_and_the_selected_one_is_among_them(cx: &mut TestAppContext) {
     let store: Entity<RowsStore> = cx.new(|cx| RowsStore::new(None, NoEffects, cx));
-    let window = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         silon_ui::init(cx);
         let store = store.clone();
         cx.open_window(WindowOptions::default(), |_, cx| {
             cx.new(|cx| FeatureRoot::<_, _, RowsView>::new(store, cx))
         })
-        .unwrap()
     });
+    let window = cx.foreground_executor.block_test(opening).unwrap();
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
 
     let top = drawn(cx);

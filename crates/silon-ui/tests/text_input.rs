@@ -73,7 +73,7 @@ thread_local! {
 
 fn open(cx: &mut TestAppContext) -> (Entity<NoteStore>, &mut VisualTestContext) {
     let store = cx.new(|cx| NoteStore::new(NoteState::default(), NoEffects, cx));
-    let window = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         silon_ui::init(cx);
         components::init(cx);
         cx.observe_new::<InputState>(|_, _, cx| {
@@ -86,8 +86,8 @@ fn open(cx: &mut TestAppContext) -> (Entity<NoteStore>, &mut VisualTestContext) 
             let view = cx.new(|cx| FeatureRoot::<_, _, NoteView>::new(store, cx));
             components::window_root(view, window, cx)
         })
-        .unwrap()
     });
+    let window = cx.foreground_executor.block_test(opening).unwrap();
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     cx.run_until_parked();
     (store, cx)
@@ -113,7 +113,10 @@ fn edits_and_submits_are_dispatched(cx: &mut TestAppContext) {
     // A simulated "enter" keystroke also types "\n" after the single-line
     // input lets it propagate, which only the test platform does. Dispatch
     // the action the "enter" binding maps to instead.
-    cx.dispatch_action(gpui_component::input::Enter { secondary: false });
+    cx.dispatch_action(gpui_component::input::Enter {
+        secondary: false,
+        shift: false,
+    });
     cx.run_until_parked();
 
     let state = state(&store, cx);

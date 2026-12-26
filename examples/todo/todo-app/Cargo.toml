@@ -15,6 +15,7 @@ introspect = ["silon-gpui/introspect", "dep:silon-introspect"]
 
 [dependencies]
 gpui.workspace = true
+gpui_platform.workspace = true
 silon-core.workspace = true
 silon-gpui.workspace = true
 silon-introspect = { workspace = true, optional = true }

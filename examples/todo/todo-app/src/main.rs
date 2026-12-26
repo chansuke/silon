@@ -1,6 +1,6 @@
 mod view;
 
-use gpui::{App, Application, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
 use silon_core::NoEffects;
 use silon_gpui::{FeatureRoot, Store};
 use silon_ui::components;
@@ -11,7 +11,7 @@ use view::TodoView;
 type TodoStore = Store<TodoFeature, NoEffects>;
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
+    gpui_platform::application().run(|cx: &mut App| {
         silon_ui::init(cx);
         components::init(cx);
 
@@ -21,7 +21,7 @@ fn main() {
         start_introspection(&store, cx);
 
         let bounds = Bounds::centered(None, size(px(520.), px(560.)), cx);
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
@@ -30,10 +30,11 @@ fn main() {
                 let view = cx.new(|cx| FeatureRoot::<_, _, TodoView>::new(store, cx));
                 components::window_root(view, window, cx)
             },
-        )
-        .expect("failed to open the todo window");
+        );
+        cx.spawn(async move |_| opening.await.expect("failed to open the todo window"))
+            .detach();
 
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
