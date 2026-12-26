@@ -32,5 +32,12 @@ runs:
       run: |
         build="$RUNNER_TEMP/libghostty-vt-build"
         nix develop -c cargo build --locked -p ghostty-vt-sys --target-dir "$build"
+        # Cargo 1.100 moved build script output from build/<pkg>-<hash>/out to
+        # build/<pkg>/<hash>/out, so find the library instead of naming the path.
+        mapfile -t libs < <(find "$build/debug/build" -path '*/out/zig-out/lib/libghostty-vt.a')
+        if [ "${#libs[@]}" -ne 1 ]; then
+          echo "expected one libghostty-vt.a, found ${#libs[@]}: ${libs[*]}" >&2
+          exit 1
+        fi
         mkdir -p "$RUNNER_TEMP/libghostty-vt"
-        cp "$build"/debug/build/ghostty-vt-sys-*/out/zig-out/lib/libghostty-vt.a "$RUNNER_TEMP/libghostty-vt/"
+        cp "${libs[0]}" "$RUNNER_TEMP/libghostty-vt/"
