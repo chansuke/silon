@@ -100,7 +100,7 @@ impl RenderOnce for List {
                 })
                 .collect::<Vec<_>>()
         })
-        .track_scroll(handle)
+        .track_scroll(&handle)
         .size_full();
         // The parent may or may not be a flex container.
         div().id(self.id).size_full().flex_1().min_h_0().child(rows)

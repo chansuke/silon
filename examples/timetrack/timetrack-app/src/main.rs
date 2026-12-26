@@ -2,9 +2,7 @@ mod file;
 mod runner;
 mod view;
 
-use gpui::{
-    App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
-};
+use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use silon_gpui::{FeatureRoot, Store};
 use silon_ui::components;
 use timetrack_core::{Timetrack, TimetrackAction, TimetrackState};
@@ -22,7 +20,7 @@ fn main() {
         var("HOME").as_deref(),
     );
 
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         silon_ui::init(cx);
         components::init(cx);
 
@@ -36,7 +34,7 @@ fn main() {
         store.update(cx, |store, cx| store.dispatch(TimetrackAction::Start, cx));
 
         let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -49,10 +47,15 @@ fn main() {
                 let view = cx.new(|cx| FeatureRoot::<_, _, TimetrackView>::new(store, cx));
                 components::window_root(view, window, cx)
             },
-        )
-        .expect("failed to open the time tracker window");
+        );
+        cx.spawn(async move |_| {
+            opening
+                .await
+                .expect("failed to open the time tracker window")
+        })
+        .detach();
 
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }

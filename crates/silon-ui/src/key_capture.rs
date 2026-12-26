@@ -390,7 +390,7 @@ impl RenderOnce for KeyCapture {
         };
         if self.autofocus && window.focused(cx).is_none() {
             let focus = focus.clone();
-            window.defer(cx, move |window, _| window.focus(&focus));
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
         let theme = Theme::of(cx);
         let border = if focus.is_focused(window) {
@@ -427,8 +427,8 @@ impl RenderOnce for KeyCapture {
             .id(self.id)
             .relative()
             .track_focus(&focus)
-            .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                window.focus(&clicked);
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.focus(&clicked, cx);
             })
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
                 let press = KeyPress::from(&event.keystroke);
