@@ -19,7 +19,6 @@ inherit `publish = false` from the workspace and are never published.
    ```
 
 4. Tag the release with a `silon-v` prefix, for example
-   `git tag silon-v0.1.1 && git push origin silon-v0.1.1`. The old `v0.1.0` tag
-   predates the first release and is not one.
+   `git tag silon-v0.1.1 && git push origin silon-v0.1.1`.
 
 A published version cannot be replaced, only yanked with `cargo yank`.
