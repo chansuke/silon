@@ -67,14 +67,14 @@ type KeysStore = Store<Keys, NoEffects>;
 
 fn open(cx: &mut TestAppContext) -> (Entity<KeysStore>, &mut VisualTestContext) {
     let store = cx.new(|cx| KeysStore::new(Vec::new(), NoEffects, cx));
-    let window = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         silon_ui::init(cx);
         let store = store.clone();
         cx.open_window(WindowOptions::default(), |_, cx| {
             cx.new(|cx| FeatureRoot::<_, _, KeysView>::new(store, cx))
         })
-        .unwrap()
     });
+    let window = cx.foreground_executor.block_test(opening).unwrap();
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     cx.run_until_parked();
     (store, cx)
@@ -221,14 +221,14 @@ impl FeatureView<Keys> for BareView {
 #[gpui::test]
 fn bare_and_fill_keep_the_exact_bounds_and_capture_keys(cx: &mut TestAppContext) {
     let store = cx.new(|cx| KeysStore::new(Vec::new(), NoEffects, cx));
-    let window = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         silon_ui::init(cx);
         let store = store.clone();
         cx.open_window(WindowOptions::default(), |_, cx| {
             cx.new(|cx| FeatureRoot::<_, _, BareView>::new(store, cx))
         })
-        .unwrap()
     });
+    let window = cx.foreground_executor.block_test(opening).unwrap();
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     cx.run_until_parked();
 

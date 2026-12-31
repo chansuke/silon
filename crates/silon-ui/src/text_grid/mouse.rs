@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, Entity, InteractiveElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, Size,
+    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Size,
 };
 use silon_gpui::Dispatcher;
 
@@ -190,7 +190,7 @@ impl MouseArea {
         }
     }
 
-    fn wheel(&self, event: &ScrollWheelEvent, cx: &mut App) {
+    fn wheel(&self, event: &ScrollEvent, cx: &mut App) {
         let Some(at) = self.locate(event.position) else {
             return;
         };
@@ -210,7 +210,7 @@ impl MouseArea {
         let (moved, wheel) = (area.clone(), area.clone());
         let element = element
             .on_mouse_move(move |event, _, cx| moved.moved(event, cx))
-            .on_scroll_wheel(move |event, _, cx| wheel.wheel(event, cx));
+            .on_scroll(move |event, _, cx| wheel.wheel(event, cx));
         GridButton::ALL
             .into_iter()
             .fold(element, |element, button| {

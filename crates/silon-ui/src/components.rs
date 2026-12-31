@@ -124,9 +124,14 @@ impl Binding {
                 }
                 &self.on_change
             }
-            InputEvent::PressEnter { secondary: false } => &self.on_submit,
+            InputEvent::PressEnter {
+                secondary: false, ..
+            } => &self.on_submit,
             InputEvent::Blur => &self.on_blur,
-            InputEvent::PressEnter { secondary: true } | InputEvent::Focus => return,
+            InputEvent::PressEnter {
+                secondary: true, ..
+            }
+            | InputEvent::Focus => return,
         };
         if let Some(dispatcher) = target.clone() {
             dispatcher.dispatch(text.to_string(), cx);

@@ -2,7 +2,7 @@ mod effects;
 mod view;
 
 use counter_core::{CounterFeature, CounterState};
-use gpui::{App, Application, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
 use silon_gpui::{FeatureRoot, Store};
 
 use effects::CounterEffectRunner;
@@ -11,7 +11,7 @@ use view::CounterView;
 type CounterStore = Store<CounterFeature, CounterEffectRunner>;
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
+    gpui_platform::application().run(|cx: &mut App| {
         silon_ui::init(cx);
         let store =
             cx.new(|cx| CounterStore::new(CounterState::default(), CounterEffectRunner, cx));
@@ -20,16 +20,17 @@ fn main() {
         start_introspection(&store, cx);
 
         let bounds = Bounds::centered(None, size(px(420.), px(320.)), cx);
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
             |_, cx| cx.new(|cx| FeatureRoot::<_, _, CounterView>::new(store, cx)),
-        )
-        .expect("failed to open the counter window");
+        );
+        cx.spawn(async move |_| opening.await.expect("failed to open the counter window"))
+            .detach();
 
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }

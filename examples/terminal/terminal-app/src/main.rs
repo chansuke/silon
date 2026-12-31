@@ -3,9 +3,7 @@ mod runner;
 mod session;
 mod view;
 
-use gpui::{
-    App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
-};
+use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use silon_gpui::{FeatureRoot, Store};
 use terminal_core::{TermAction, TermState, Terminal};
 
@@ -20,7 +18,7 @@ fn shell() -> Vec<String> {
 }
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
+    gpui_platform::application().run(|cx: &mut App| {
         silon_ui::init(cx);
 
         let store = cx.new(|cx| TermStore::new(TermState::new(shell()), TermRunner::new(), cx));
@@ -30,7 +28,7 @@ fn main() {
         start_introspection(&store, cx);
 
         let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -40,10 +38,11 @@ fn main() {
                 ..Default::default()
             },
             |_, cx| cx.new(|cx| FeatureRoot::<_, _, TermView>::new(store, cx)),
-        )
-        .expect("failed to open the terminal window");
+        );
+        cx.spawn(async move |_| opening.await.expect("failed to open the terminal window"))
+            .detach();
 
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }

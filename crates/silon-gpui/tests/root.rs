@@ -56,13 +56,13 @@ impl FeatureView<Bump> for BumpView {
 #[gpui::test]
 fn rendering_does_not_copy_the_state(cx: &mut TestAppContext) {
     let store = cx.new(|cx| Store::<Bump, NoEffects>::new(Counted::default(), NoEffects, cx));
-    let window = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         let store = store.clone();
         cx.open_window(WindowOptions::default(), |_, cx| {
             cx.new(|cx| FeatureRoot::<_, _, BumpView>::new(store, cx))
         })
-        .unwrap()
     });
+    let window = cx.foreground_executor.block_test(opening).unwrap();
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     cx.run_until_parked();
     for _ in 0..3 {

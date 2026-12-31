@@ -1,7 +1,7 @@
 //! `TextGrid` reports its size once, and what the mouse does over it.
 
 use gpui::{
-    AppContext, Entity, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollWheelEvent,
+    AppContext, Entity, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent,
     TestAppContext, VisualTestContext, WindowOptions, point, px,
 };
 use schemars::JsonSchema;
@@ -115,14 +115,14 @@ type GridStore = Store<Grid, NoEffects>;
 
 fn open(cx: &mut TestAppContext) -> (Entity<GridStore>, &mut VisualTestContext) {
     let store = cx.new(|cx| GridStore::new(GridState::default(), NoEffects, cx));
-    let window = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         silon_ui::init(cx);
         let store = store.clone();
         cx.open_window(WindowOptions::default(), |_, cx| {
             cx.new(|cx| FeatureRoot::<_, _, GridView>::new(store, cx))
         })
-        .unwrap()
     });
+    let window = cx.foreground_executor.block_test(opening).unwrap();
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     cx.run_until_parked();
     (store, cx)
@@ -157,7 +157,7 @@ fn place(x: f32, row: f32) -> Point<Pixels> {
 #[gpui::test]
 fn wheel_events_become_whole_lines(cx: &mut TestAppContext) {
     let (store, cx) = open(cx);
-    let wheel = |y: f32| ScrollWheelEvent {
+    let wheel = |y: f32| ScrollEvent {
         position: place(20., 1.),
         delta: ScrollDelta::Lines(point(0., y)),
         ..Default::default()

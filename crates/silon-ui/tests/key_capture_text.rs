@@ -52,14 +52,14 @@ impl FeatureView<Typing> for TypingView {
 
 fn open(cx: &mut TestAppContext) -> (Entity<Store<Typing, NoEffects>>, &mut VisualTestContext) {
     let store = cx.new(|cx| Store::new(Vec::new(), NoEffects, cx));
-    let window = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         silon_ui::init(cx);
         let store = store.clone();
         cx.open_window(WindowOptions::default(), |_, cx| {
             cx.new(|cx| FeatureRoot::<_, _, TypingView>::new(store, cx))
         })
-        .unwrap()
     });
+    let window = cx.foreground_executor.block_test(opening).unwrap();
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     cx.run_until_parked();
     (store, cx)

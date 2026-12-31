@@ -1,9 +1,7 @@
 mod runner;
 mod view;
 
-use gpui::{
-    App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
-};
+use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use inspector_core::{Inspector, InspectorAction, InspectorState};
 use silon_gpui::{FeatureRoot, Store};
 use silon_ui::components;
@@ -20,7 +18,7 @@ fn main() {
     let addr = std::env::args().nth(1);
     let addr = addr.unwrap_or_else(|| DEFAULT_ADDR.into());
 
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         silon_ui::init(cx);
         components::init(cx);
 
@@ -32,7 +30,7 @@ fn main() {
         start_introspection(&store, cx);
 
         let bounds = Bounds::centered(None, size(px(1240.), px(760.)), cx);
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -45,10 +43,11 @@ fn main() {
                 let view = cx.new(|cx| FeatureRoot::<_, _, InspectorView>::new(store, cx));
                 components::window_root(view, window, cx)
             },
-        )
-        .expect("failed to open the inspector window");
+        );
+        cx.spawn(async move |_| opening.await.expect("failed to open the inspector window"))
+            .detach();
 
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }

@@ -4,7 +4,7 @@ mod view;
 use std::env;
 use std::path::PathBuf;
 
-use gpui::{App, Application, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
 use herdboard_core::{HerdState, Herdboard};
 use silon_gpui::{FeatureRoot, Store};
 use silon_ui::components;
@@ -38,7 +38,7 @@ fn socket() -> PathBuf {
 
 fn main() {
     let socket = socket().to_string_lossy().into_owned();
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         silon_ui::init(cx);
         components::init(cx);
 
@@ -48,7 +48,7 @@ fn main() {
         start_introspection(&store, cx);
 
         let bounds = Bounds::centered(None, size(px(1200.), px(820.)), cx);
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
@@ -57,10 +57,11 @@ fn main() {
                 let view = cx.new(|cx| FeatureRoot::<_, _, HerdView>::new(store, cx));
                 components::window_root(view, window, cx)
             },
-        )
-        .expect("failed to open the herdboard window");
+        );
+        cx.spawn(async move |_| opening.await.expect("failed to open the herdboard window"))
+            .detach();
 
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }

@@ -55,22 +55,22 @@ fn handle_reads_dispatches_and_describes_the_store(cx: &mut TestAppContext) {
     let handle = store.update(cx, |store, cx| store.attach_introspection("toggle", cx));
     assert_eq!(handle.name(), "toggle");
 
-    let state = cx.background_executor.block_test(handle.get_state());
+    let state = cx.foreground_executor.block_test(handle.get_state());
     assert_eq!(state, Ok(json!({ "on": false })));
 
     let state = cx
-        .background_executor
+        .foreground_executor
         .block_test(handle.dispatch_json(json!("Flip")));
     assert_eq!(state, Ok(json!({ "on": true })));
     assert!(store.read_with(cx, |store, _| store.state().on));
 
     let rejected = cx
-        .background_executor
+        .foreground_executor
         .block_test(handle.dispatch_json(json!("Explode")));
     assert!(rejected.unwrap_err().starts_with("invalid action:"));
 
     let schema = cx
-        .background_executor
+        .foreground_executor
         .block_test(handle.get_schema())
         .unwrap();
     assert_eq!(schema["title"], "ToggleAction");
@@ -89,7 +89,7 @@ fn a_dispatch_nobody_waits_for_any_more_is_dropped(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     assert!(!store.read_with(cx, |store, _| store.state().on));
-    let history = cx.background_executor.block_test(handle.get_history());
+    let history = cx.foreground_executor.block_test(handle.get_history());
     assert_eq!(history.unwrap()["entries"], json!([]));
 }
 
@@ -144,11 +144,11 @@ fn history_records_ui_effect_and_handle_actions_from_attach(cx: &mut TestAppCont
     store.update(cx, |store, cx| store.dispatch(SumAction::AddLater(2), cx));
     cx.run_until_parked();
     let state = cx
-        .background_executor
+        .foreground_executor
         .block_test(handle.dispatch_json(json!({ "Add": 3 })));
     assert_eq!(state, Ok(json!(105)));
 
-    let history = cx.background_executor.block_test(handle.get_history());
+    let history = cx.foreground_executor.block_test(handle.get_history());
     assert_eq!(
         history,
         Ok(json!({
@@ -163,7 +163,7 @@ fn history_records_ui_effect_and_handle_actions_from_attach(cx: &mut TestAppCont
         }))
     );
 
-    let replay = |through| cx.background_executor.block_test(handle.replay(through));
+    let replay = |through| cx.foreground_executor.block_test(handle.replay(through));
     assert_eq!(
         replay(None),
         Ok(json!({ "state": 105, "through": null, "matches_current": true }))
@@ -276,7 +276,7 @@ fn history_keeps_the_last_capacity_actions(cx: &mut TestAppContext) {
     }
 
     let history = cx
-        .background_executor
+        .foreground_executor
         .block_test(handle.get_history())
         .unwrap();
     assert_eq!(history["base"], json!(1 + 2 + 3));
@@ -291,7 +291,7 @@ fn history_keeps_the_last_capacity_actions(cx: &mut TestAppContext) {
     );
 
     let replayed = cx
-        .background_executor
+        .foreground_executor
         .block_test(handle.replay(None))
         .unwrap();
     assert_eq!(replayed["matches_current"], json!(true));
@@ -345,10 +345,10 @@ fn a_wait_ends_when_the_history_changes_or_the_store_is_gone(cx: &mut TestAppCon
         cx.run_until_parked();
         assert_eq!((&mut changed).now_or_never(), None, "nothing has changed");
         store.update(cx, |store, cx| store.dispatch(Put(revision as i64), cx));
-        assert_eq!(cx.background_executor.block_test(changed), Ok(()));
+        assert_eq!(cx.foreground_executor.block_test(changed), Ok(()));
     }
     let history = cx
-        .background_executor
+        .foreground_executor
         .block_test(handle.get_history())
         .unwrap();
     assert_eq!(history["revision"], json!(2));
@@ -363,7 +363,7 @@ fn a_wait_ends_when_the_history_changes_or_the_store_is_gone(cx: &mut TestAppCon
     // GPUI releases dropped entities at the end of the next update.
     cx.update(|_| {});
     assert_eq!(
-        cx.background_executor.block_test(gone),
+        cx.foreground_executor.block_test(gone),
         Err("store `last` is no longer running".to_string())
     );
 }
